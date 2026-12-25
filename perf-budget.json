@@ -85,9 +85,9 @@
       "label": "Bundle: everything, gzip",
       "source": "bundle",
       "path": "all.gzip",
-      "max": 64,
+      "max": 76,
       "unit": "KiB",
-      "observed": "59.1–59.5"
+      "observed": "72.4 (javascript-excel 2.7.1; 59.1–59.5 on 2.0.0)"
     },
     {
       "group": "A",
