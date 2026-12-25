@@ -322,3 +322,14 @@ export function manyStyles(count: number): Promise<Uint8Array> {
   const rows = Array.from({ length: Math.ceil(count / 10) }, (_, r) => `<row r="${r + 1}">${Array.from({ length: 10 }, (_, c) => `<c r="${String.fromCharCode(65 + c)}${r + 1}" s="${r * 10 + c + 1}"><v>${r * 10 + c}</v></c>`).join('')}</row>`).join('');
   return xlsx({ styles, sheetXml: sheet(rows) });
 }
+
+/**
+ * A shared formula of 8,189 characters (1+1+...+1) defined in A1 and taken by every cell down to row 40,000: a
+ * file of about 200 KB whose formula text, once copied into each cell, would be over 300 million characters.
+ */
+export function sharedFormulaFlood(rows = 40_000): Promise<Uint8Array> {
+  const formula = '1' + '+1'.repeat(4_094);
+  const cells = [`<row r="1"><c r="A1"><f t="shared" ref="A1:A${rows}" si="0">${formula}</f><v>4095</v></c></row>`];
+  for (let r = 2; r <= rows; r++) cells.push(`<row r="${r}"><c r="A${r}"><f t="shared" si="0"/></c></row>`);
+  return xlsx({ sheetXml: sheet(cells.join('')) });
+}

@@ -5,7 +5,9 @@ import { createElement, StrictMode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LimitError } from 'javascript-excel';
 import { DEFAULT_LABELS, XlsxViewer } from '../../src/index';
+import { loadWorkbook } from '../../src/use-workbook';
 import '../../src/styles.css';
 import * as H from './hostile-files';
 
@@ -131,6 +133,24 @@ describe('limits: bounded memory and CPU', () => {
   it('XML nested deeper than maxXmlDepth (64)', async () => {
     expectError(await open(await H.deepXml(200)), DEFAULT_LABELS.errors.tooLarge('maxXmlDepth'), 'LIMIT_EXCEEDED', { limit: 'maxXmlDepth' });
   });
+
+  // A shared formula's text is copied into every cell that takes it; javascript-excel 2.7.1 charges those
+  // copies to maxTotalTextLength, so a small file cannot fill memory with formula text.
+  it.each([
+    ['on the main thread', false],
+    ['through a worker', true],
+  ] as const)('a 200 KB file with one 8,189-character shared formula over 40,000 cells is refused %s', async (_, viaWorker) => {
+    const bytes = await H.sharedFormulaFlood();
+    expect(bytes.length).toBeLessThan(256 * 1024);
+    const worker = viaWorker ? (): Worker => new Worker(new URL('../perf/excel.worker.ts', import.meta.url), { type: 'module' }) : false;
+    const error = await loadWorkbook(bytes, { worker }, new AbortController().signal, () => {}).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(LimitError);
+    expect((error as LimitError).code).toBe('LIMIT_EXCEEDED');
+    expect((error as LimitError).details).toMatchObject({ limit: 'maxTotalTextLength' });
+  }, 30_000);
 });
 
 describe('malformed and hostile parts', () => {
@@ -190,6 +210,7 @@ describe('content: rendered as text, never run', () => {
       'The workbook contains external links, which are not read.',
       'The workbook contains data connections, which are not read.',
       'The workbook contains drawings (charts, images, shapes), which are not read.',
+      'The package has 2 relationships to targets outside the file (in 2 relationships parts; first in "xl/externalLinks/_rels/externalLink1.xml.rels"); they are not read or fetched, but Excel may fetch them when the file is opened.',
     ]);
     expect(m.el.querySelector('img, iframe, object, embed')).toBeNull();
     // The formula bar shows the formula as text; it is never evaluated.

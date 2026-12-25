@@ -102,6 +102,12 @@ The reader's limits (javascript-excel's `DEFAULT_READ_LIMITS`: input size, zip e
 <XlsxViewer source={file} readOptions={{ limits: { maxCells: 1_000_000 } }} />
 ```
 
+One of these limits is `maxTotalTextLength` (256 Mi characters by default): the total of text the reader takes more than once, such as a shared string used again or the formula text of every cell that shares a formula. The viewer reads formulas, so a small file whose shared formula is taken by many cells is refused with `LIMIT_EXCEEDED` (`details.limit`: `maxTotalTextLength`) before its formula text can fill memory. This needs javascript-excel 2.7.1 or later, which the viewer requires; an app whose lockfile still holds an older javascript-excel gets it when it updates the viewer. A genuine formula-heavy workbook above the budget opens once you raise it for files you trust:
+
+```tsx
+<XlsxViewer source={file} readOptions={{ limits: { maxTotalTextLength: 512 * 1024 * 1024 } }} />
+```
+
 When a file can't be opened, the viewer shows a message in place of the grid and calls `onError` with the error. Errors from the reader carry a `code`; check them with `isExcelError(e)` and `e.code`:
 
 | Code | Message |
