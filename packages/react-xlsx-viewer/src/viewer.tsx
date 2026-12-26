@@ -120,6 +120,9 @@ function visibleSheets(wb: Workbook<CellInput> | null, showHidden: boolean): num
   return wb.sheets.flatMap((s, i) => ((s.state ?? 'visible') === 'visible' || (showHidden && s.state === 'hidden') ? [i] : []));
 }
 
+/** Whether a Date has a local time of day other than 00:00:00.000. */
+const hasTimeOfDay = (d: Date): boolean => d.getHours() !== 0 || d.getMinutes() !== 0 || d.getSeconds() !== 0 || d.getMilliseconds() !== 0;
+
 /** The value "as entered", for the formula bar (docs/ux.md §5.1). */
 function enteredValue(model: CellInput, locale: string): string {
   if (model === null || model === undefined) return '';
@@ -134,7 +137,10 @@ function enteredValue(model: CellInput, locale: string): string {
   }
   if (typeof v === 'number') return String(v);
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
-  if (v instanceof Date) return formatValue(v, 22, { locale }).text;
+  if (v instanceof Date) {
+    // As the numeric branch: the date alone (format 14) unless there is a time of day (format 22).
+    return formatValue(v, hasTimeOfDay(v) ? 22 : 14, { locale }).text;
+  }
   if (typeof v === 'object' && 'error' in v) return v.error;
   if (typeof v === 'object' && 'richText' in v) return v.richText.map((r) => r.text).join('');
   return String(v);

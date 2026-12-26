@@ -3,7 +3,7 @@
 // Workbook<Cell>, through javascript-excel's reader, its CSV parser, or an
 // app-owned worker. Aborts on unmount and when the source changes.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LimitError, type Cell, type CellInput, type CellValue, type ExcelWarning, type Progress, type Workbook } from 'javascript-excel';
+import { dateToSerial, LimitError, type Cell, type CellInput, type CellValue, type ExcelWarning, type Progress, type Workbook } from 'javascript-excel';
 import type { ReadLimits } from 'javascript-excel/read';
 import { createWorkerClient, type WorkerLike } from 'javascript-excel/worker';
 
@@ -60,6 +60,31 @@ const throwIfAborted = (signal: AbortSignal): void => {
 };
 
 /**
+ * Styles for the dates the CSV reader types: built-in format 14 (short date) for a date alone,
+ * 22 (date and time) when it has a time, as an .xlsx date. One shared, frozen object per format.
+ */
+const CSV_DATE_STYLE: Cell['style'] = Object.freeze({ numFmt: 14 });
+const CSV_DATE_TIME_STYLE: Cell['style'] = Object.freeze({ numFmt: 22 });
+
+/**
+ * A parsed CSV value as a cell. The CSV is read with dateZone 'utc', so a date's UTC fields are the
+ * fields written in the file (a date alone is UTC midnight, whatever the local zone's DST rules).
+ * A date becomes a serial number from those fields, as the .xlsx path reads dates as serials, so it
+ * renders, shows in the formula bar and copies as an .xlsx date does.
+ */
+function csvCell(value: CellValue): Cell {
+  if (!(value instanceof Date)) return { value };
+  let serial: number;
+  try {
+    serial = dateToSerial(value, { dateZone: 'utc' });
+  } catch {
+    // Outside Excel's date range (before 1900 or after 9999): kept as the reader's Date.
+    return { value };
+  }
+  return { value: serial, style: serial % 1 === 0 ? CSV_DATE_STYLE : CSV_DATE_TIME_STYLE };
+}
+
+/**
  * Wraps parsed CSV rows into cells. The cells are counted against `maxCells` first (a blank line
  * counts as one), so a file over the limit is refused before any cell object is built; then the
  * rows are converted in chunks that yield to the event loop and honour `signal`.
@@ -75,7 +100,7 @@ async function csvRowsToCells(rows: CellValue[][], maxCells: number, signal: Abo
   for (let r = 0; r < rows.length; r++) {
     const row = rows[r]!;
     const cells: Cell[] = new Array(row.length);
-    for (let c = 0; c < row.length; c++) cells[c] = { value: row[c]! };
+    for (let c = 0; c < row.length; c++) cells[c] = csvCell(row[c]!);
     out[r] = cells;
     csvCellProbe.cells += row.length;
     sinceYield += Math.max(1, row.length);
@@ -114,6 +139,8 @@ export async function loadWorkbook(
     const result = await readCsv(source, {
       delimiter,
       inferTypes: true,
+      // ISO dates without an offset keep their written fields as UTC fields (see csvCell).
+      dateZone: 'utc',
       signal,
       encoding: options.csvOptions?.encoding,
       rejectBinary: true,
