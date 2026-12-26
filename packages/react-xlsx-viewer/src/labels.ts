@@ -146,7 +146,7 @@ export function errorMessage(error: unknown, labels: ViewerLabels): { message: s
     if (fmt === 'ods') return { message: labels.errors.ods, code };
     return { message: labels.errors.notWorkbook, code };
   }
-  if (code === 'NOT_XLSX') return { message: labels.errors.notWorkbook, code };
+  if (code === 'NOT_XLSX' || code === 'CSV_BINARY_INPUT' || code === 'CSV_INVALID_ENCODING') return { message: labels.errors.notWorkbook, code };
   if (code === 'ZIP_INVALID' || (code !== null && (code.startsWith('XML_') || code.startsWith('ZIP_')))) return { message: labels.errors.damaged, code };
   if (code === 'LIMIT_EXCEEDED' || e.name === 'LimitError') return { message: labels.errors.tooLarge(typeof e.details?.limit === 'string' ? e.details.limit : code ?? 'size'), code };
   return { message: labels.errors.generic, code };

@@ -3,7 +3,7 @@
 // Workbook<Cell>, through javascript-excel's reader, its CSV parser, or an
 // app-owned worker. Aborts on unmount and when the source changes.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Cell, CellInput, ExcelWarning, Progress, Workbook } from 'javascript-excel';
+import { LimitError, type Cell, type CellInput, type CellValue, type ExcelWarning, type Progress, type Workbook } from 'javascript-excel';
 import type { ReadLimits } from 'javascript-excel/read';
 import { createWorkerClient, type WorkerLike } from 'javascript-excel/worker';
 
@@ -15,7 +15,7 @@ export interface UseWorkbookOptions {
   format?: 'auto' | 'xlsx' | 'csv' | 'tsv' | undefined;
   /** A worker running javascript-excel's exposeWorker, or a factory for one. false (default): read on the main thread. */
   worker?: WorkerLike | (() => WorkerLike) | false | undefined;
-  /** Passed to read(): limits and the sheets to parse. */
+  /** Passed to read(): limits and the sheets to parse. The limits also apply to CSV/TSV files. */
   readOptions?: { limits?: Partial<ReadLimits> | undefined; sheets?: Array<string | number> | undefined } | undefined;
   /** CSV only: the delimiter and the encoding of bytes without a BOM. */
   csvOptions?: { delimiter?: string | undefined; encoding?: string | undefined } | undefined;
@@ -49,6 +49,47 @@ function textFormat(source: unknown, format: UseWorkbookOptions['format']): 'csv
   return null;
 }
 
+/** Cells converted between two yields to the event loop while CSV rows become cells. */
+const CSV_CELLS_PER_CHUNK = 65_536;
+
+/** Test probe (not exported from the package): yields and cells counted while CSV rows become cells. */
+export const csvCellProbe: { yields: number; cells: number; onYield: (() => void) | undefined } = { yields: 0, cells: 0, onYield: undefined };
+
+const throwIfAborted = (signal: AbortSignal): void => {
+  if (signal.aborted) throw signal.reason ?? new DOMException('The read was aborted.', 'AbortError');
+};
+
+/**
+ * Wraps parsed CSV rows into cells. The cells are counted against `maxCells` first (a blank line
+ * counts as one), so a file over the limit is refused before any cell object is built; then the
+ * rows are converted in chunks that yield to the event loop and honour `signal`.
+ */
+async function csvRowsToCells(rows: CellValue[][], maxCells: number, signal: AbortSignal): Promise<Cell[][]> {
+  let total = 0;
+  for (const row of rows) {
+    total += Math.max(1, row.length);
+    if (total > maxCells) throw new LimitError('LIMIT_EXCEEDED', `The file has more than maxCells (${maxCells}) cells.`, { details: { limit: 'maxCells', value: maxCells + 1, max: maxCells } });
+  }
+  const out: Cell[][] = new Array(rows.length);
+  let sinceYield = 0;
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r]!;
+    const cells: Cell[] = new Array(row.length);
+    for (let c = 0; c < row.length; c++) cells[c] = { value: row[c]! };
+    out[r] = cells;
+    csvCellProbe.cells += row.length;
+    sinceYield += Math.max(1, row.length);
+    if (sinceYield >= CSV_CELLS_PER_CHUNK) {
+      sinceYield = 0;
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      csvCellProbe.yields++;
+      csvCellProbe.onYield?.();
+      throwIfAborted(signal);
+    }
+  }
+  return out;
+}
+
 /** Reads a source into a workbook. Exported for tests; the hook wraps it. */
 export async function loadWorkbook(
   source: Exclude<WorkbookSource, null | undefined>,
@@ -57,16 +98,36 @@ export async function loadWorkbook(
   onProgress: (p: Progress) => void,
 ): Promise<{ workbook: Workbook<CellInput>; warnings: ExcelWarning[] }> {
   if (isWorkbook(source)) return { workbook: source, warnings: [] };
-  const { detectFormat, read } = await import('javascript-excel/read');
+  const { DEFAULT_READ_LIMITS, detectFormat, read } = await import('javascript-excel/read');
+  // The same limits for a workbook and for CSV: the app's readOptions.limits over the reader's defaults.
+  const limits: ReadLimits = { ...DEFAULT_READ_LIMITS };
+  for (const [key, value] of Object.entries(options.readOptions?.limits ?? {})) if (value !== undefined) (limits as unknown as Record<string, unknown>)[key] = value;
+  // detectFormat reads the whole input, so the input size is checked first, as read() and readCsv() check it.
+  const size = source instanceof ArrayBuffer || ArrayBuffer.isView(source) ? source.byteLength : (source as Blob).size;
+  if (size > limits.maxInputBytes) throw new LimitError('LIMIT_EXCEEDED', `The input is larger than maxInputBytes (${limits.maxInputBytes}).`, { details: { limit: 'maxInputBytes', value: size, max: limits.maxInputBytes } });
   const detected = options.format === 'xlsx' ? 'xlsx' : await detectFormat(source);
   const isZip = detected !== 'unknown';
   const text = isZip ? null : textFormat(source, options.format);
   if (text) {
     const { readCsv } = await import('javascript-excel/csv');
     const delimiter = options.csvOptions?.delimiter ?? (text === 'tsv' ? '\t' : 'auto');
-    const result = await readCsv(source, { delimiter, inferTypes: true, signal, encoding: options.csvOptions?.encoding });
+    const result = await readCsv(source, {
+      delimiter,
+      inferTypes: true,
+      signal,
+      encoding: options.csvOptions?.encoding,
+      rejectBinary: true,
+      maxInputBytes: limits.maxInputBytes,
+      maxColumns: limits.maxColumns,
+      maxCellTextLength: limits.maxCellTextLength,
+      maxTotalTextLength: limits.maxTotalTextLength,
+      maxWarnings: limits.maxWarnings,
+      // One row past maxCells is enough to know the file is over it (each row counts at least one cell).
+      maxRows: limits.maxCells + 1,
+    });
+    throwIfAborted(signal);
     const base = fileNameOf(source)?.replace(/\.[^.]*$/, '') || 'Sheet1';
-    const rows = result.rows.map((row) => row.map((value): Cell => ({ value })));
+    const rows = await csvRowsToCells(result.rows, limits.maxCells, signal);
     return { workbook: { sheets: [{ name: base.slice(0, 31), rows }] }, warnings: result.warnings };
   }
   // A workbook, or something the reader turns into a precise error (UNSUPPORTED_FORMAT, NOT_XLSX, ...).

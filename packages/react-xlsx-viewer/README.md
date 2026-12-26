@@ -39,7 +39,7 @@ export function Preview({ file }: { file: File }) {
 
 The [user guide](https://github.com/securedeveloper/react-xlsx-viewer/blob/main/docs/guide.md) covers sources and CSV, the worker for large files, limits and errors for untrusted files, controlled sheet/selection/zoom, the imperative handle, hyperlinks, fonts, theming with `--xv-*` custom properties, translation, SSR and CSP, and what isn't shown yet.
 
-For untrusted files, keep javascript-excel's default read limits. A file can't change them; only `readOptions.limits` in your code can. Errors come back through `onError` with a `code` (`isExcelError(e)`), and the viewer shows a plain message in place of the grid.
+For untrusted files, keep javascript-excel's default read limits; they apply to CSV and TSV files too. A file can't change them; only `readOptions.limits` in your code can. Errors come back through `onError` with a `code` (`isExcelError(e)`), and the viewer shows a plain message in place of the grid.
 
 ## Keyboard
 
