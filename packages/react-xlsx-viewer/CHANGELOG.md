@@ -1,5 +1,27 @@
 # react-xlsx-viewer
 
+## 1.0.2
+
+### Patch Changes
+
+- 032af99: Dates in CSV and TSV files show as dates (XLV-38). Before, an ISO date such as `2024-01-02`, which javascript-excel's CSV reader types as a `Date`, showed as its serial number (`45293`) in the grid and in copied text.
+  
+  - A date alone shows as the locale's short date (built-in format 14, as an .xlsx date with that format), a date with a time as date and time (format 22). Copy gives the same text.
+  - The viewer reads CSV dates with `dateZone: 'utc'` and stores them as serial numbers, as it reads .xlsx dates, so a date shows as written in every time zone, including days on which local midnight is skipped by a daylight-saving change.
+  - A value with an explicit offset (`2024-01-02T13:45Z`, `…+05:00`) shows as its UTC time, not converted to the local zone.
+  - In the workbook the viewer builds (`getWorkbook()`), CSV date cells hold the serial number and one of two shared, frozen style objects instead of a `Date`.
+  - The formula bar shows a `Date` value without `0:00` when it has no time of day, as it already did for .xlsx dates.
+  
+  Numbers, text and CSV text the reader does not type as a date look the same as before. No API change.
+- a643bd9: CSV and TSV files are now read under the same limits as workbooks (XLV-34). Before, a CSV or TSV file ignored `readOptions.limits` and javascript-excel's defaults, so a large or hostile text file was read whole and could exhaust the tab's memory.
+  
+  - `readOptions.limits`, over javascript-excel's `DEFAULT_READ_LIMITS`, now bound CSV/TSV: `maxInputBytes` (checked from the input's size before anything is read, for every format), `maxCells` (a blank line counts as one cell; counted before any cell is built), `maxColumns`, `maxCellTextLength`, `maxWarnings` and `maxTotalTextLength`. A file over one is refused with `LimitError` (`LIMIT_EXCEEDED`, `details.limit` names it) and the viewer's usual "larger than this viewer is set to open" message.
+  - Binary content in a `.csv`/`.tsv`/`.txt` file is refused with `FormatError` `CSV_BINARY_INPUT`; it and `CSV_INVALID_ENCODING` show "This doesn't look like a workbook or a CSV file."
+  - Turning parsed rows into cells yields to the event loop every 65,536 cells and stops when the read is aborted.
+  
+  Behaviour change: a CSV wider than 16,384 columns (`maxColumns`), with more than 10,000,000 cells (`maxCells`) or larger than 256 MiB (`maxInputBytes`) no longer opens at the default limits; raise the limit in `readOptions.limits` for files you trust. Any input over `maxInputBytes` is now refused before format detection, so an oversized `.xls`/`.xlsb`/`.ods` file reports `LIMIT_EXCEEDED` instead of `UNSUPPORTED_FORMAT`. Valid CSV files within the limits look the same as before.
+- f441fa9: A `Worker` passed in the `worker` prop is now shared safely across loads. The viewer keeps one client per worker instead of creating one for every load, so switching files quickly (or the first load under React StrictMode) no longer shows the previous file's workbook or fails with an `AbortError` from a cancelled load, and the worker no longer collects two new listeners per load. The viewer never terminates a worker the app passed in. Worker factories are unchanged: one worker per load, terminated after it. Requires javascript-excel ^2.7.3 (was ^2.7.1), whose worker clients take request ids from one counter per page.
+
 ## 1.0.1
 
 ### Patch Changes
