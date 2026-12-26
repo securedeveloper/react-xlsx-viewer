@@ -108,12 +108,18 @@ One of these limits is `maxTotalTextLength` (256 Mi characters by default): the 
 <XlsxViewer source={file} readOptions={{ limits: { maxTotalTextLength: 512 * 1024 * 1024 } }} />
 ```
 
+CSV and TSV files are read under the same limits (since 1.0.2): a CSV over `maxInputBytes`, `maxCells`, `maxColumns` or `maxCellTextLength` is refused with `LIMIT_EXCEEDED` and the same message as a workbook. Lower `maxColumns` to the widest file you accept (for example 256) when the files come from anyone. A file that is not text (binary content renamed `.csv`) is refused with `CSV_BINARY_INPUT`. A genuine CSV over a limit opens once you raise that limit for files you trust:
+
+```tsx
+<XlsxViewer source={file} readOptions={{ limits: { maxCells: 20_000_000 } }} />
+```
+
 When a file can't be opened, the viewer shows a message in place of the grid and calls `onError` with the error. Errors from the reader carry a `code`; check them with `isExcelError(e)` and `e.code`:
 
 | Code | Message |
 |---|---|
 | `UNSUPPORTED_FORMAT` (`details.format`: `cfb`, `xlsb`, `ods`, …) | Older `.xls` or password-protected, `.xlsb`, `.ods`, or not a workbook |
-| `NOT_XLSX` | "This doesn't look like a workbook or a CSV file." |
+| `NOT_XLSX`, `CSV_BINARY_INPUT`, `CSV_INVALID_ENCODING` | "This doesn't look like a workbook or a CSV file." |
 | `ZIP_*`, `XML_*` | "This file is damaged and can't be read." |
 | `LIMIT_EXCEEDED` (`details.limit` names the limit) | "This file is larger than this viewer is set to open." |
 

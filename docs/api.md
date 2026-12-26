@@ -304,7 +304,7 @@ export interface XlsxViewerProps {
   format?: 'auto' | 'xlsx' | 'csv' | 'tsv';
   /** A worker running javascript-excel's exposeWorker (engine §5.5), or a factory. false = read on the main thread. Default: false; reading on the main thread doesn't block (§6.1). */
   worker?: Worker | (() => Worker) | false;
-  /** Passed to read(): limits, sheets. `dates` is forced to 'serial' and `styles`/`formulas` to true. */
+  /** Passed to read(): limits, sheets. `dates` is forced to 'serial' and `styles`/`formulas` to true. The limits also apply to CSV/TSV (§6.2). */
   readOptions?: Pick<ReadOptions, 'limits' | 'sheets'>;
   /** CSV only: delimiter and encoding, passed to parseCsv. */
   csvOptions?: Pick<CsvParseOptions, 'delimiter'> & { encoding?: string };
@@ -399,6 +399,13 @@ There is nothing at import time: no `window`/`document` access. The entry starts
 ### 6.2 Limits and errors
 
 - **Limits.** The engine's `DEFAULT_READ_LIMITS` (engine §5.2, measured in JSE-6) apply unchanged. `readOptions.limits` can only be set by the app, never by the file. The README tells apps that show untrusted files to keep the defaults.
+- **The same limits for CSV/TSV** (since 1.0.2). `readOptions.limits`, over `DEFAULT_READ_LIMITS`, also bound a CSV or TSV file, so it is refused with the same `LimitError` (`LIMIT_EXCEEDED`, `details.limit` names the limit) and the same message as a workbook:
+  - `maxInputBytes`: checked from the input's size before anything is read, for every format (format detection reads the whole input);
+  - `maxColumns` (16,384 by default, not the CSV parser's own 1,048,576), `maxCellTextLength` and `maxWarnings`: passed to `readCsv`. A field over 1 MiB of UTF-8 is reported as `maxFieldBytes`, the CSV parser's own byte limit, which applies too;
+  - `maxCells`: the parser stops one row past it, and the cells (a blank line counts as one) are counted before any cell object is built;
+  - `maxTotalTextLength`: passed and validated; CSV takes each field from the text once, so nothing is charged against it.
+  
+  Text that is not text is refused with `FormatError` `CSV_BINARY_INPUT` (`rejectBinary`) or `CSV_INVALID_ENCODING`, shown as "This doesn't look like a workbook or a CSV file." Turning parsed rows into cells yields to the event loop every 65,536 cells and stops with the abort reason when the read is aborted. Parsing itself still runs on the main thread (it yields between chunks of records); its memory for a file within the limits is bounded by `maxInputBytes`, as for a workbook.
 - **Errors.** Errors keep the engine's classes and codes. The UI maps codes to messages (ux.md §6): `UNSUPPORTED_FORMAT` with `details.format`, `NOT_XLSX`, `ZIP_INVALID`, `LimitError`, `XML_DTD_FORBIDDEN` and others. Any other error shows a generic message plus the code.
 - **Warnings.** Warnings are collected. `UNSUPPORTED_PART` warnings (charts, images, comments, pivots, VBA, …) feed the "not shown" notice. The others are available through `onWarning`/`onLoad`.
 
