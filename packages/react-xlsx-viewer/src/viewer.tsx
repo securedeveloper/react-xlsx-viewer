@@ -35,7 +35,7 @@ import {
 import { Grid, type GridHandle } from './grid';
 import { DEFAULT_LABELS, errorMessage, type ViewerLabels } from './labels';
 import { address, cellCount, equalSelection, single, type Selection } from './selection';
-import { hasTimeOfDay, useWorkbook, type UseWorkbookOptions, type WorkbookSource } from './use-workbook';
+import { useWorkbook, type UseWorkbookOptions, type WorkbookSource } from './use-workbook';
 
 /**
  * Above this many cells, copy refuses with a message. Set from the Performance harness (docs/api.md §9.1):
@@ -119,6 +119,9 @@ function visibleSheets(wb: Workbook<CellInput> | null, showHidden: boolean): num
   if (!wb) return [];
   return wb.sheets.flatMap((s, i) => ((s.state ?? 'visible') === 'visible' || (showHidden && s.state === 'hidden') ? [i] : []));
 }
+
+/** Whether a Date has a local time of day other than 00:00:00.000. */
+const hasTimeOfDay = (d: Date): boolean => d.getHours() !== 0 || d.getMinutes() !== 0 || d.getSeconds() !== 0 || d.getMilliseconds() !== 0;
 
 /** The value "as entered", for the formula bar (docs/ux.md §5.1). */
 function enteredValue(model: CellInput, locale: string): string {

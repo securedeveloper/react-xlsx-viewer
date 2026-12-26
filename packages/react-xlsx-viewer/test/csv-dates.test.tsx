@@ -3,9 +3,10 @@
 // format 14 for a date alone, 22 when it has a time. The formula bar shows the
 // date without 0:00 when there is no time.
 //
-// The reader's ISO dates without an offset are local times (its default
-// dateZone), so this file runs in a zone away from UTC to catch a mix-up of
-// local and UTC fields.
+// The viewer reads CSV dates as UTC fields and turns them into serials, as the
+// .xlsx path does; this file runs in a zone away from UTC to catch a mix-up of
+// local and UTC fields. test/csv-dates-dst.test.tsx covers zones whose local
+// midnight is skipped on a DST day.
 process.env['TZ'] = 'America/New_York';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -76,7 +77,9 @@ describe('XLV-38: CSV dates show as dates', () => {
     const rows = workbook.sheets[0]!.rows as Cell[][];
     const [d1, t1, n, s] = rows[1]!;
     const [d2, t2, b] = rows[2]!;
-    expect(d1!.value).toBeInstanceOf(Date);
+    expect(d1!.value).toBe(45293);
+    expect(t1!.value).toBeCloseTo(45293 + (13 * 60 + 45) / 1440, 9);
+    expect(t2!.value).toBeCloseTo(45355 + 1 / 86400, 9);
     expect(d1!.style).toEqual({ numFmt: 14 });
     expect(t1!.style).toEqual({ numFmt: 22 });
     expect(t2!.style).toEqual({ numFmt: 22 });
@@ -130,6 +133,14 @@ describe('XLV-38: CSV dates show as dates', () => {
     });
     expect(data.get('text/plain')).toBe(`${cell(1, 1).textContent}\t1/2/2024`);
     expect(data.get('text/html')).toMatch(/<td[^>]*>1\/2\/2024<\/td><\/tr><\/table>$/);
+  });
+
+  it('a value with an explicit offset shows its UTC wall-clock time', async () => {
+    const { workbook } = await load(csvFile('a,b\n2024-01-02T13:45Z,2024-01-02T18:45+05:00\n'));
+    const row = (workbook.sheets[0]!.rows as Cell[][])[1]!;
+    expect(row.map((c) => c.style?.numFmt)).toEqual([22, 22]);
+    expect(row[0]!.value).toBeCloseTo(45293 + (13 * 60 + 45) / 1440, 9);
+    expect(row[1]!.value).toBeCloseTo(45293 + (13 * 60 + 45) / 1440, 9);
   });
 
   it('number and text CSV cells are unchanged', async () => {

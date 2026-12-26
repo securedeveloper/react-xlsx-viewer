@@ -3,7 +3,7 @@
 // Workbook<Cell>, through javascript-excel's reader, its CSV parser, or an
 // app-owned worker. Aborts on unmount and when the source changes.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LimitError, type Cell, type CellInput, type CellValue, type ExcelWarning, type Progress, type Workbook } from 'javascript-excel';
+import { dateToSerial, LimitError, type Cell, type CellInput, type CellValue, type ExcelWarning, type Progress, type Workbook } from 'javascript-excel';
 import type { ReadLimits } from 'javascript-excel/read';
 import { createWorkerClient, type WorkerLike } from 'javascript-excel/worker';
 
@@ -66,13 +66,22 @@ const throwIfAborted = (signal: AbortSignal): void => {
 const CSV_DATE_STYLE: Cell['style'] = Object.freeze({ numFmt: 14 });
 const CSV_DATE_TIME_STYLE: Cell['style'] = Object.freeze({ numFmt: 22 });
 
-/** Whether a Date has a local time of day other than 00:00:00.000. */
-export const hasTimeOfDay = (d: Date): boolean => d.getHours() !== 0 || d.getMinutes() !== 0 || d.getSeconds() !== 0 || d.getMilliseconds() !== 0;
-
-/** A parsed CSV value as a cell. The reader's ISO dates without an offset are local times (its default dateZone). */
+/**
+ * A parsed CSV value as a cell. The CSV is read with dateZone 'utc', so a date's UTC fields are the
+ * fields written in the file (a date alone is UTC midnight, whatever the local zone's DST rules).
+ * A date becomes a serial number from those fields, as the .xlsx path reads dates as serials, so it
+ * renders, shows in the formula bar and copies as an .xlsx date does.
+ */
 function csvCell(value: CellValue): Cell {
-  if (!(value instanceof Date) || Number.isNaN(value.getTime())) return { value };
-  return { value, style: hasTimeOfDay(value) ? CSV_DATE_TIME_STYLE : CSV_DATE_STYLE };
+  if (!(value instanceof Date)) return { value };
+  let serial: number;
+  try {
+    serial = dateToSerial(value, { dateZone: 'utc' });
+  } catch {
+    // Outside Excel's date range (before 1900 or after 9999): kept as the reader's Date.
+    return { value };
+  }
+  return { value: serial, style: serial % 1 === 0 ? CSV_DATE_STYLE : CSV_DATE_TIME_STYLE };
 }
 
 /**
@@ -130,6 +139,8 @@ export async function loadWorkbook(
     const result = await readCsv(source, {
       delimiter,
       inferTypes: true,
+      // ISO dates without an offset keep their written fields as UTC fields (see csvCell).
+      dateZone: 'utc',
       signal,
       encoding: options.csvOptions?.encoding,
       rejectBinary: true,
