@@ -35,7 +35,7 @@ import {
 import { Grid, type GridHandle } from './grid';
 import { DEFAULT_LABELS, errorMessage, type ViewerLabels } from './labels';
 import { address, cellCount, equalSelection, single, type Selection } from './selection';
-import { useWorkbook, type UseWorkbookOptions, type WorkbookSource } from './use-workbook';
+import { hasTimeOfDay, useWorkbook, type UseWorkbookOptions, type WorkbookSource } from './use-workbook';
 
 /**
  * Above this many cells, copy refuses with a message. Set from the Performance harness (docs/api.md §9.1):
@@ -134,7 +134,10 @@ function enteredValue(model: CellInput, locale: string): string {
   }
   if (typeof v === 'number') return String(v);
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
-  if (v instanceof Date) return formatValue(v, 22, { locale }).text;
+  if (v instanceof Date) {
+    // As the numeric branch: the date alone (format 14) unless there is a time of day (format 22).
+    return formatValue(v, hasTimeOfDay(v) ? 22 : 14, { locale }).text;
+  }
   if (typeof v === 'object' && 'error' in v) return v.error;
   if (typeof v === 'object' && 'richText' in v) return v.richText.map((r) => r.text).join('');
   return String(v);

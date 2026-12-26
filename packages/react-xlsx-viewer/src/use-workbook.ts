@@ -60,6 +60,22 @@ const throwIfAborted = (signal: AbortSignal): void => {
 };
 
 /**
+ * Styles for the dates the CSV reader types: built-in format 14 (short date) for a date alone,
+ * 22 (date and time) when it has a time, as an .xlsx date. One shared, frozen object per format.
+ */
+const CSV_DATE_STYLE: Cell['style'] = Object.freeze({ numFmt: 14 });
+const CSV_DATE_TIME_STYLE: Cell['style'] = Object.freeze({ numFmt: 22 });
+
+/** Whether a Date has a local time of day other than 00:00:00.000. */
+export const hasTimeOfDay = (d: Date): boolean => d.getHours() !== 0 || d.getMinutes() !== 0 || d.getSeconds() !== 0 || d.getMilliseconds() !== 0;
+
+/** A parsed CSV value as a cell. The reader's ISO dates without an offset are local times (its default dateZone). */
+function csvCell(value: CellValue): Cell {
+  if (!(value instanceof Date) || Number.isNaN(value.getTime())) return { value };
+  return { value, style: hasTimeOfDay(value) ? CSV_DATE_TIME_STYLE : CSV_DATE_STYLE };
+}
+
+/**
  * Wraps parsed CSV rows into cells. The cells are counted against `maxCells` first (a blank line
  * counts as one), so a file over the limit is refused before any cell object is built; then the
  * rows are converted in chunks that yield to the event loop and honour `signal`.
@@ -75,7 +91,7 @@ async function csvRowsToCells(rows: CellValue[][], maxCells: number, signal: Abo
   for (let r = 0; r < rows.length; r++) {
     const row = rows[r]!;
     const cells: Cell[] = new Array(row.length);
-    for (let c = 0; c < row.length; c++) cells[c] = { value: row[c]! };
+    for (let c = 0; c < row.length; c++) cells[c] = csvCell(row[c]!);
     out[r] = cells;
     csvCellProbe.cells += row.length;
     sinceYield += Math.max(1, row.length);

@@ -57,7 +57,7 @@ The viewer fills the box you give it, so give it a height (without one it is 240
 - a `Workbook` you already have (built in code, or read with javascript-excel yourself);
 - `null` for "nothing open".
 
-The format is detected from the bytes: a zip is read as a workbook (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`). A file without a zip signature is CSV or TSV when its name or type says so (`.csv`, `.txt`, `.tsv`, `.tab`, `text/csv`), or when you pass `format="csv"` / `format="tsv"`. `csvOptions` sets the delimiter and the encoding of bytes without a BOM.
+The format is detected from the bytes: a zip is read as a workbook (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`). A file without a zip signature is CSV or TSV when its name or type says so (`.csv`, `.txt`, `.tsv`, `.tab`, `text/csv`), or when you pass `format="csv"` / `format="tsv"`. `csvOptions` sets the delimiter and the encoding of bytes without a BOM. Numbers, `TRUE`/`FALSE` and ISO dates in a CSV or TSV file are typed by javascript-excel's CSV reader; a date shows as the locale's short date (built-in format 14), or with its time (format 22) when it has one, as an .xlsx date does. Text the reader does not take as a date stays text.
 
 `useWorkbook` is the loading half on its own, for your own loading UI or to show one workbook in several places:
 
