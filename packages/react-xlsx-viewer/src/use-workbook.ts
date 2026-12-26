@@ -133,15 +133,30 @@ export async function loadWorkbook(
   // A workbook, or something the reader turns into a precise error (UNSUPPORTED_FORMAT, NOT_XLSX, ...).
   const readOptions = { ...options.readOptions, dates: 'serial' as const, styles: true, formulas: true, richText: 'runs' as const, signal, onProgress };
   const worker = options.worker;
-  if (worker) {
-    const client = createWorkerClient(typeof worker === 'function' ? worker() : worker);
+  if (typeof worker === 'function') {
+    // A factory: a worker of the viewer's own for this read, terminated after it.
+    const client = createWorkerClient(worker());
     try {
       return await client.read(source, readOptions);
     } finally {
-      if (typeof worker === 'function') client.terminate();
+      client.terminate();
     }
   }
+  // The app's own worker: one client per worker for every load, so its listeners don't grow; each read has
+  // its own AbortSignal. The viewer never terminates a worker it did not create.
+  if (worker) return sharedClient(worker).read(source, readOptions);
   return read(source, readOptions);
+}
+
+/** One client per app-owned worker, created on its first load and kept for every later one. */
+const sharedClients = new WeakMap<WorkerLike, ReturnType<typeof createWorkerClient>>();
+function sharedClient(worker: WorkerLike): ReturnType<typeof createWorkerClient> {
+  let client = sharedClients.get(worker);
+  if (!client) {
+    client = createWorkerClient(worker);
+    sharedClients.set(worker, client);
+  }
+  return client;
 }
 
 /** Loads a workbook from a source (docs/api.md §5.2). */
