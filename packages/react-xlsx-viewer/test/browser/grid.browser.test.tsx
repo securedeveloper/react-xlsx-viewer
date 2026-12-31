@@ -2,6 +2,7 @@
 import { createElement, StrictMode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
+import { userEvent } from 'vitest/browser';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_LABELS, XlsxViewer } from '../../src/index';
 import '../../src/styles.css';
@@ -349,5 +350,52 @@ describe('grid in Chromium', () => {
     const at = { clientX: bc!.left + bc!.width / 2, clientY: bc!.top + bc!.height / 2 };
     const target = document.elementFromPoint(at.clientX, at.clientY)!;
     expect(target.closest('[data-r]')?.getAttribute('data-c')).toBe('2');
+  });
+
+  it('explains the autofilter buttons with a tooltip on hover and while the header cell is focused, not otherwise (XLV-37)', async () => {
+    mount({
+      source: { sheets: [{ name: 'S', rows: [[{ value: 'Name' }, { value: 'Sales' }], [{ value: 'Ada' }, { value: 1 }], [{ value: 'Bo' }, { value: 2 }]], autoFilter: 'A1:B3' }] },
+      defaultSelection: { ranges: [{ start: { row: 1, col: 0 }, end: { row: 1, col: 0 } }], active: { row: 1, col: 0 } },
+    });
+    await nextFrame();
+    const cellAt = (r: number, c: number): HTMLElement => document.querySelector<HTMLElement>(`[data-r="${r}"][data-c="${c}"]`)!;
+    const tip = (c: number): HTMLElement => cellAt(0, c).querySelector<HTMLElement>('.xv-filter-tip')!;
+    const shown = (c: number): boolean => getComputedStyle(tip(c)).display !== 'none' && tip(c).getBoundingClientRect().height > 0;
+    expect(tip(0).textContent).toBe(DEFAULT_LABELS.filterButton);
+    expect(cellAt(1, 0).querySelector('.xv-filter-tip')).toBeNull();
+    // Nothing is shown while the pointer is elsewhere and the header cells aren't focused.
+    await userEvent.hover(cellAt(2, 1));
+    expect(shown(0)).toBe(false);
+    expect(shown(1)).toBe(false);
+
+    // Keyboard: the header cell becomes the active (focused) cell.
+    activeCell().focus();
+    await userEvent.keyboard('{ArrowUp}');
+    await nextFrame();
+    expect(document.activeElement).toBe(cellAt(0, 0));
+    expect(shown(0)).toBe(true);
+    expect(shown(1)).toBe(false);
+    // Below its cell, not clipped by it, and on top of the data row under it.
+    const box = tip(0).getBoundingClientRect();
+    const head = cellAt(0, 0).getBoundingClientRect();
+    expect(box.top).toBeGreaterThanOrEqual(head.bottom);
+    expect(box.width).toBeGreaterThan(head.width / 2);
+    const scroller = document.querySelector<HTMLElement>('.xv-scroll')!.getBoundingClientRect();
+    expect(box.bottom).toBeLessThanOrEqual(scroller.bottom);
+    await userEvent.keyboard('{ArrowRight}');
+    await nextFrame();
+    expect(shown(0)).toBe(false);
+    expect(shown(1)).toBe(true);
+    await userEvent.keyboard('{ArrowDown}');
+    await nextFrame();
+    expect(shown(0)).toBe(false);
+    expect(shown(1)).toBe(false);
+
+    // Pointer: hovering a header cell shows its tooltip; moving away hides it.
+    await userEvent.hover(cellAt(0, 0));
+    expect(shown(0)).toBe(true);
+    expect(shown(1)).toBe(false);
+    await userEvent.hover(cellAt(2, 0));
+    expect(shown(0)).toBe(false);
   });
 });

@@ -22,9 +22,9 @@
   --xv-selection-line: #4f4fb3;
   --xv-focus: #4f4fb3;
   --xv-error: #b3261e;
-  --xv-filter-bg: #ffffff;
-  --xv-filter-fg: #44444d;
-  --xv-filter-border: #a6a6ad;
+  --xv-filter-bg: #f4f4f6;
+  --xv-filter-fg: #8e8e98;
+  --xv-filter-border: #d2d2d8;
   display: flex;
   flex-direction: column;
   min-height: 240px;
@@ -137,7 +137,7 @@
 .xv-cell.xv-active { outline: 2px solid var(--xv-selection-line); outline-offset: -2px; z-index: 3; }
 .xv-cell.xv-nocache::before { content: ''; position: absolute; top: 0; right: 0; border-style: solid; border-width: 0 6px 6px 0; border-color: transparent var(--xv-muted) transparent transparent; }
 .xv-spacer { flex: none; }
-/* Autofilter dropdowns (issue #19): drawn at the bottom-right of each header cell of the filter range, read-only. */
+/* Autofilter dropdowns (issue #19): drawn muted at the bottom-right of each header cell of the filter range, read-only. */
 .xv-filter {
   position: absolute;
   box-sizing: border-box;
@@ -155,6 +155,10 @@
   pointer-events: none;
 }
 .xv-filter svg { width: 60%; height: 60%; }
+/* Their explanation: below the header cell while it is hovered or focused (not hover-only, docs/ux.md). */
+.xv-filter-tip { display: none; position: absolute; top: 100%; inset-inline-start: 0; margin-top: 2px; width: max-content; max-width: 16rem; padding: 0.2rem 0.45rem; background: var(--xv-chrome-bg); color: var(--xv-chrome-fg); border: 1px solid var(--xv-border); border-radius: 4px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15); font: 12px/1.3 var(--xv-font); white-space: normal; pointer-events: none; }
+.xv-cell.xv-filtered:hover, .xv-cell.xv-filtered:focus { overflow: visible; z-index: 4; }
+.xv-filtered:hover > .xv-filter-tip, .xv-filtered:focus > .xv-filter-tip { display: block; }
 .xv-rowheader,
 .xv-colheader,
 .xv-corner {

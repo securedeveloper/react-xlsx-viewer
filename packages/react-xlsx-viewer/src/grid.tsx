@@ -345,7 +345,7 @@ const CellView = memo(function CellView(p: CellViewProps): ReactElement {
       tabIndex={p.active ? 0 : -1}
       data-r={p.row}
       data-c={p.col}
-      className={`xv-cell${p.active ? ' xv-active' : ''}${p.selected && !p.active ? ' xv-selected' : ''}${p.spill > 0 ? ' xv-spill' : ''}${cell?.noCachedValue ? ' xv-nocache' : ''}${cell?.hyperlink ? ' xv-link' : ''}`}
+      className={`xv-cell${p.active ? ' xv-active' : ''}${p.selected && !p.active ? ' xv-selected' : ''}${p.spill > 0 ? ' xv-spill' : ''}${cell?.noCachedValue ? ' xv-nocache' : ''}${cell?.hyperlink ? ' xv-link' : ''}${p.filters ? ' xv-filtered' : ''}`}
       title={linkTitle(cell)}
       style={style}
     >
@@ -372,13 +372,15 @@ const CellView = memo(function CellView(p: CellViewProps): ReactElement {
         // Excel's dropdown is about a row high; smaller in short rows.
         const size = Math.min(16 * z, b.y);
         return (
-          // Read-only: a disabled button with an accessible name; clicks go through to the cell (pointer-events: none).
+          // Read-only: a disabled, muted button; clicks go through to the cell (pointer-events: none). Its label is
+          // the cell's tooltip and, when the cell is active, part of its description, so the button itself is hidden.
           <button
             key={i}
             type="button"
             className="xv-filter"
             disabled
             tabIndex={-1}
+            aria-hidden="true"
             aria-label={p.filterLabel}
             style={{ insetInlineStart: b.x - size, top: b.y - size, width: size, height: size }}
           >
@@ -388,6 +390,12 @@ const CellView = memo(function CellView(p: CellViewProps): ReactElement {
           </button>
         );
       })}
+      {p.filters ? (
+        // Shown by CSS while the cell is hovered or focused (styles.css); screen readers get it from the description.
+        <span className="xv-filter-tip" aria-hidden="true">
+          {p.filterLabel}
+        </span>
+      ) : null}
     </div>
   );
 });
@@ -747,6 +755,12 @@ export const Grid: ForwardRefExoticComponent<GridProps & RefAttributes<GridHandl
     return out.length ? out : undefined;
   };
 
+  // The active cell's description: the viewer's (formula, link), plus the filter label on a header cell of the autofilter.
+  const activeSpan = renderCell(rs, selection.active.row, selection.active.col)?.merge;
+  const activeDescription = [props.activeDescription, filtersAt(selection.active.row, selection.active.col, activeSpan?.rows ?? 1, activeSpan?.cols ?? 1) ? labels.filterButton : '']
+    .filter(Boolean)
+    .join('. ');
+
   // Row content: [row header][frozen cells][spacer][window cells...].
   const renderRowCells = (r: number): ReactNode[] => {
     const out: ReactNode[] = [];
@@ -804,7 +818,7 @@ export const Grid: ForwardRefExoticComponent<GridProps & RefAttributes<GridHandl
             frozenEdge={`${r === fr - 1 ? 'b' : ''}${c === fc - 1 ? 'r' : ''}`}
             fonts={props.fonts}
             id={`${idBase}-${r}-${c}`}
-            describedBy={isActive && props.activeDescription ? `${idBase}-desc` : undefined}
+            describedBy={isActive && activeDescription ? `${idBase}-desc` : undefined}
             filters={filters}
             filterLabel={labels.filterButton}
           />,
@@ -839,7 +853,7 @@ export const Grid: ForwardRefExoticComponent<GridProps & RefAttributes<GridHandl
   };
 
   // What a row's rendering depends on besides its index: the shared context, its columns and its part of the selection.
-  const ctx = useMemo(() => ({}), [rs, geometry, z, fc, headerW, props.showGridLines, props.fonts, autoFilter, idBase, labels, props.activeDescription, multi, rtl, showHeaders]);
+  const ctx = useMemo(() => ({}), [rs, geometry, z, fc, headerW, props.showGridLines, props.fonts, autoFilter, idBase, labels, activeDescription !== '', multi, rtl, showHeaders]);
   const colsKey = win.cols.join(',');
   const selKey = (r: number): string => {
     let k = '';
@@ -958,7 +972,7 @@ export const Grid: ForwardRefExoticComponent<GridProps & RefAttributes<GridHandl
         {props.overlay?.(activeGeometry)}
       </div>
       <span id={`${idBase}-desc`} className="xv-visually-hidden">
-        {props.activeDescription}
+        {activeDescription}
       </span>
     </div>
   );

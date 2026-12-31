@@ -100,7 +100,7 @@ export const DEFAULT_LABELS: Readonly<ViewerLabels> = Object.freeze({
   rowsHidden: (from: number, to: number) => (from === to ? `Row ${from} hidden` : `Rows ${from}–${to} hidden`),
   colsHidden: (from: string, to: string) => (from === to ? `Column ${from} hidden` : `Columns ${from}–${to} hidden`),
   findHint: "Search in the sheet comes in a later version; the browser's find only sees the visible part.",
-  filterButton: 'Filter (not available in this viewer)',
+  filterButton: 'Sorting and filtering are not available in this viewer yet',
   errors: {
     xls: "This file is an older binary workbook (.xls) or a password-protected file. These can't be opened yet.",
     xlsb: "Binary workbooks (.xlsb) can't be opened yet. Save it as .xlsx and try again.",

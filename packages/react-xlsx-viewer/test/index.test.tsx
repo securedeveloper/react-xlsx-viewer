@@ -263,14 +263,48 @@ describe('autofilter buttons (issue #19)', () => {
     sheets: [{ name: 'F', rows: [[{ value: 'a' }, { value: 'b' }, { value: 'c' }], [1, 2, 3]], autoFilter, colProps: [undefined, { hidden: true }] }],
   });
 
-  it('shows a disabled, named button in each visible header cell of the range', () => {
+  it('shows a disabled, muted button in each visible header cell of the range, out of the tab order (XLV-37)', () => {
     render(<XlsxViewer source={filtered('A1:C2')} locale="en-US" />);
-    const buttons = screen.getAllByRole('button', { name: DEFAULT_LABELS.filterButton });
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('.xv-filter')];
     expect(buttons).toHaveLength(2); // B is hidden
-    expect(buttons.every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+    for (const b of buttons) {
+      expect(b.disabled).toBe(true);
+      expect(b.tabIndex).toBe(-1);
+      expect(b.getAttribute('aria-label')).toBe(DEFAULT_LABELS.filterButton);
+      // The cell's description says it once; the button itself is not announced a second time.
+      expect(b.getAttribute('aria-hidden')).toBe('true');
+    }
     expect(cell(0, 0).querySelector('.xv-filter')).not.toBeNull();
     expect(cell(0, 2).querySelector('.xv-filter')).not.toBeNull();
     expect(cell(1, 0).querySelector('.xv-filter')).toBeNull();
+  });
+
+  it('explains itself: the default text, a tooltip in the header cell and the active cell\'s description (XLV-37)', () => {
+    expect(DEFAULT_LABELS.filterButton).toBe('Sorting and filtering are not available in this viewer yet');
+    render(<XlsxViewer source={filtered('A1:C2')} locale="en-US" />);
+    // Each header cell with a button carries the tooltip text (shown by CSS on hover and focus), hidden from screen readers.
+    for (const c of [0, 2]) {
+      const tip = cell(0, c).querySelector<HTMLElement>('.xv-filter-tip')!;
+      expect(tip.textContent).toBe(DEFAULT_LABELS.filterButton);
+      expect(tip.getAttribute('aria-hidden')).toBe('true');
+    }
+    expect(cell(1, 0).querySelector('.xv-filter-tip')).toBeNull();
+    // A1 is active: its description is the label.
+    const id = cell(0, 0).getAttribute('aria-describedby');
+    expect(id).toBeTruthy();
+    expect(document.getElementById(id!)!.textContent).toBe(DEFAULT_LABELS.filterButton);
+  });
+
+  it('adds the label to the description of an active header cell that also has a formula, and only there (XLV-37)', () => {
+    const book: Workbook<CellInput> = {
+      sheets: [{ name: 'F', rows: [[{ value: 'a' }, { formula: 'UPPER("b")', value: 'B' }], [1, 2]], autoFilter: 'A1:B2' }],
+    };
+    const { unmount } = render(<XlsxViewer source={book} locale="en-US" defaultSelection={{ ranges: [{ start: { row: 0, col: 1 }, end: { row: 0, col: 1 } }], active: { row: 0, col: 1 } }} />);
+    expect(document.getElementById(cell(0, 1).getAttribute('aria-describedby')!)!.textContent).toBe(`${DEFAULT_LABELS.formula}: =UPPER("b"). ${DEFAULT_LABELS.filterButton}`);
+    unmount();
+    render(<XlsxViewer source={book} locale="en-US" defaultSelection={{ ranges: [{ start: { row: 1, col: 0 }, end: { row: 1, col: 0 } }], active: { row: 1, col: 0 } }} />);
+    expect(cell(1, 0).getAttribute('aria-describedby')).toBeNull();
+    expect(cell(0, 0).getAttribute('aria-describedby')).toBeNull();
   });
 
   it('shows none without an autofilter, and takes a translated label', () => {
@@ -278,6 +312,8 @@ describe('autofilter buttons (issue #19)', () => {
     expect(document.querySelector('.xv-filter')).toBeNull();
     unmount();
     render(<XlsxViewer source={filtered('$A$1:$C$2')} locale="en-US" labels={{ filterButton: 'Filtre' }} />);
-    expect(screen.getAllByRole('button', { name: 'Filtre' })).toHaveLength(2);
+    expect([...document.querySelectorAll('.xv-filter')].map((b) => b.getAttribute('aria-label'))).toEqual(['Filtre', 'Filtre']);
+    expect(cell(0, 0).querySelector('.xv-filter-tip')!.textContent).toBe('Filtre');
+    expect(document.getElementById(cell(0, 0).getAttribute('aria-describedby')!)!.textContent).toBe('Filtre');
   });
 });
