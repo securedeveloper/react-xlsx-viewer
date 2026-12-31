@@ -50,8 +50,10 @@ Wording differs between screen readers. A step passes when the listed **informat
 10. **Link chip.** Load *Hyperlinks*. Move to an external link cell.
     - Expected: the cell text, then "Link to {host}". The chip below the cell shows the full address and an "Open" link.
     - Press Tab to reach the chip's "Open" link. Expected: "Open, link". Press Escape: focus returns to the cell.
-    - Move to an internal link cell. Expected: "Link to {sheet}, {cell}", and a "Go to …" button in the chip.
+    - Move to an internal link cell. Expected: "Link to {sheet}, {cell}", and a "Go to …" button in the chip. Activate it. Expected: the other sheet, with the target cell selected and focused.
     - Move to a blocked link (a `javascript:` address, if the sample has one). Expected: the chip text "Link not opened: unsupported address" can be read.
+    - If the sample has a link to a hidden sheet: with hidden sheets not shown, expected the same blocked text, and the hidden sheet's name is never spoken.
+    - In an app that passes `onHyperlink`, the external chip's control is a button: expected "Open, button" instead of "Open, link".
     - Pass: the real target is available before anything opens; Alt+Enter on an external link cell opens it in a new tab.
 11. **Keyboard shortcuts dialog.** In the grid, press Shift+?.
     - Expected: "Keyboard shortcuts, dialog", and focus on "Close". The table of keys can be read with the reading cursor. Escape closes it and focus returns to the grid.

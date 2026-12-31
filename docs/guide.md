@@ -135,6 +135,8 @@ Each of these is uncontrolled by default (the `default…` prop sets the start) 
 | Selection (`{ ranges, active }`, zero-based rows and columns) | `selection` | `defaultSelection` (default: the file's) | `onSelectionChange` |
 | Zoom (percent, 10–400) | `zoom` | `defaultZoom` (default: the sheet's file zoom) | `onZoomChange` |
 
+The change callbacks report changes: a tab, a key, a link, a click in the grid, the zoom controls, `scrollTo` and `select`. They are not called when a workbook loads and the viewer sets its starting sheet, selection and zoom; read those from `onLoad` (the workbook's `activeSheet`) or pass them yourself.
+
 ```tsx
 const [sheet, setSheet] = useState(0);
 <XlsxViewer source={file} sheet={sheet} onSheetChange={setSheet} />
@@ -156,9 +158,9 @@ viewer.current?.getWorkbook();
 
 ## 8. Hyperlinks
 
-Clicking a link cell selects it, like any cell. A small chip under the cell shows the link's **real address** (the host in bold) and an "Open" button; Alt+Enter also opens it. Only `http`, `https` and `mailto` links open, in a new tab with `noopener noreferrer`; anything else (`javascript:`, `data:`, `file:`, …) is shown as text and the chip says "Link not opened: unsupported address". Internal links ("Go to Sheet 2!B4") switch the sheet and select the cell.
+Clicking a link cell selects it, like any cell. A small chip under the cell shows the link's **real address** (the host in bold) and an "Open" button; Alt+Enter also opens it. Only `http`, `https` and `mailto` links open, in a new tab with `noopener noreferrer`; anything else (`javascript:`, `data:`, `file:`, …) is shown as text and the chip says "Link not opened: unsupported address". Internal links ("Go to Sheet 2, B4") switch the sheet and select the cell there; `scrollTo("'Sheet 2'!B4")` does the same. A link to a sheet the viewer doesn't show (`veryHidden`, or `hidden` without `showHiddenSheets`) is blocked like an unsupported address: the sheet isn't named, and neither `onHyperlink` nor `onSheetChange` is called.
 
-`hyperlinkSchemes` changes the allowed schemes. `onHyperlink` is called before a link opens; return `false` to stop it, for example to route links inside your app or to log them:
+`hyperlinkSchemes` changes the allowed schemes. `onHyperlink` is called before a link opens; return `false` to stop it, for example to route links inside your app or to log them. When you pass it, the chip's "Open" is a button without an address, so a middle click, the browser's context menu or dragging can't open the link around it:
 
 ```tsx
 <XlsxViewer source={file} onHyperlink={(link) => (link.kind === 'external' && !link.href.startsWith('https://') ? false : undefined)} />

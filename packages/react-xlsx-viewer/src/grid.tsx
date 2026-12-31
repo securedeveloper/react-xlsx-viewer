@@ -44,6 +44,7 @@ import {
   type RenderBorder,
   type RenderCell,
   type RenderDirection,
+  type RenderHyperlink,
   type RenderSheet,
   type SheetSettings,
 } from 'javascript-excel/render';
@@ -79,6 +80,8 @@ export interface GridProps {
   idBase: string;
   /** Describes the active cell for screen readers (formula, link), rendered off screen. */
   activeDescription: string;
+  /** An internal link's target as the link chip names it ("Second sheet, A1"), for the cell's hover text. */
+  linkTarget?: ((link: RenderHyperlink) => string) | undefined;
   onSheetStep: (delta: 1 | -1) => void;
   onCopy: (event: ClipboardEvent | null) => void;
   onOpenLink: () => void;
@@ -159,11 +162,11 @@ export function patternCss(pattern: string, fg: string, bg: string): CSSProperti
 }
 
 /** A link cell's hover text: the file's tooltip, else where it goes (Excel shows the address on hover). */
-function linkTitle(cell: RenderCell | null): string | undefined {
+function linkTitle(cell: RenderCell | null, target: ((link: RenderHyperlink) => string) | undefined): string | undefined {
   const h = cell?.hyperlink;
   if (!h) return undefined;
   if (h.tooltip) return h.tooltip;
-  return h.kind === 'external' ? h.href : h.ref;
+  return h.kind === 'external' ? h.href : target ? target(h) : h.ref;
 }
 
 const H_ALIGN: Record<string, CSSProperties['justifyContent']> = { left: 'flex-start', center: 'center', right: 'flex-end' };
@@ -194,6 +197,7 @@ interface CellViewProps {
   /** Autofilter buttons in this cell: each at the bottom-right corner of a header cell, as offsets in px from the cell's start and top. */
   filters: ReadonlyArray<{ x: number; y: number }> | undefined;
   filterLabel: string;
+  linkTarget: ((link: RenderHyperlink) => string) | undefined;
 }
 
 const CellView = memo(function CellView(p: CellViewProps): ReactElement {
@@ -346,7 +350,7 @@ const CellView = memo(function CellView(p: CellViewProps): ReactElement {
       data-r={p.row}
       data-c={p.col}
       className={`xv-cell${p.active ? ' xv-active' : ''}${p.selected && !p.active ? ' xv-selected' : ''}${p.spill > 0 ? ' xv-spill' : ''}${cell?.noCachedValue ? ' xv-nocache' : ''}${cell?.hyperlink ? ' xv-link' : ''}`}
-      title={linkTitle(cell)}
+      title={linkTitle(cell, p.linkTarget)}
       style={style}
     >
       {hasEdges ? (
@@ -807,6 +811,7 @@ export const Grid: ForwardRefExoticComponent<GridProps & RefAttributes<GridHandl
             describedBy={isActive && props.activeDescription ? `${idBase}-desc` : undefined}
             filters={filters}
             filterLabel={labels.filterButton}
+            linkTarget={props.linkTarget}
           />,
         );
         x = left + w;
@@ -839,7 +844,7 @@ export const Grid: ForwardRefExoticComponent<GridProps & RefAttributes<GridHandl
   };
 
   // What a row's rendering depends on besides its index: the shared context, its columns and its part of the selection.
-  const ctx = useMemo(() => ({}), [rs, geometry, z, fc, headerW, props.showGridLines, props.fonts, autoFilter, idBase, labels, props.activeDescription, multi, rtl, showHeaders]);
+  const ctx = useMemo(() => ({}), [rs, geometry, z, fc, headerW, props.showGridLines, props.fonts, autoFilter, idBase, labels, props.activeDescription, props.linkTarget, multi, rtl, showHeaders]);
   const colsKey = win.cols.join(',');
   const selKey = (r: number): string => {
     let k = '';

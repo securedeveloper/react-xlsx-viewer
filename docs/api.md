@@ -310,6 +310,7 @@ export interface XlsxViewerProps {
   csvOptions?: Pick<CsvParseOptions, 'delimiter'> & { encoding?: string };
 
   // View state: each is controlled when the value prop is given, uncontrolled otherwise.
+  // The on…Change callbacks report changes, not the starting sheet, selection and zoom a load sets.
   sheet?: number;                defaultSheet?: number;            onSheetChange?: (index: number) => void;
   selection?: Selection;         defaultSelection?: Selection;     onSelectionChange?: (s: Selection) => void;
   zoom?: number;                 defaultZoom?: number;             onZoomChange?: (percent: number) => void;   // 10..400; default: the sheet's file zoom
@@ -329,7 +330,9 @@ export interface XlsxViewerProps {
   fonts?: Record<string, string>;
   /** Hyperlink schemes that may be opened. Default ['http', 'https', 'mailto']. */
   hyperlinkSchemes?: string[];
-  /** Called before a link opens; return false to stop it (to route internal app links, or to log). */
+  /** Called before a link opens; return false to stop it (to route internal app links, or to log).
+   *  Not called for a link to a sheet that isn't shown (blocked). When given, the chip's "Open" is a button
+   *  without href, so no middle click, context menu or drag opens the link around it. */
   onHyperlink?: (link: { kind: 'external'; href: string } | { kind: 'internal'; sheet: number; ref: string }) => boolean | void;
 
   onLoad?: (result: { workbook: Workbook<Cell>; warnings: ExcelWarning[] }) => void;
@@ -347,7 +350,7 @@ export interface XlsxViewerProps {
 export interface Selection { ranges: RangeRef[]; active: CellRef }   // ranges[0] contains active
 
 export interface XlsxViewerHandle {
-  scrollTo(cell: CellRef | string, options?: { select?: boolean }): void;   // 'B12' or 'Sheet 2'!B12
+  scrollTo(cell: CellRef | string, options?: { select?: boolean }): void;   // 'B12' or 'Sheet 2'!B12; selects it there; a sheet that isn't shown: does nothing
   select(selection: Selection): void;
   copy(): Promise<void>;                     // copies the selection like Ctrl+C
   focus(): void;                             // focuses the active cell
@@ -597,7 +600,7 @@ The recorded runs are in `scripts/fixtures/perf`, and `scripts/perf-gate.test.mj
 | Formula execution | Formulas are never evaluated. Formula text is displayed as a text node. Cached values are shown. No DDE, no external links, no data connections |
 | HTML/script injection through cell text, sheet names, tooltips, fonts, number-format literals | Everything from the file is rendered as React text nodes or set through CSSOM style properties. No `innerHTML`, no `dangerouslySetInnerHTML`, no `eval`/`new Function`. Clipboard HTML is built by an escaping serialiser (`rangeAsHtml`) and tested with hostile strings |
 | CSS injection through style values | The render model emits only concrete values: `#RRGGBB` colours, numbers, enum keywords. Font family names from the file are quoted CSS strings, assigned as one property (`style.fontFamily`), so they can't add declarations |
-| Malicious hyperlinks (`javascript:`, `data:`, look-alike text) | Scheme allowlist (default `http`, `https`, `mailto`), checked again at click time. Links open with `rel="noopener noreferrer"`. The link chip shows the **real target** before it opens, so display text can't disguise it (ux.md §5.3). `onHyperlink` lets the app veto. Disallowed links are plain text with an explanation |
+| Malicious hyperlinks (`javascript:`, `data:`, look-alike text) | Scheme allowlist (default `http`, `https`, `mailto`), checked again at click time. Links open with `rel="noopener noreferrer"`. The link chip shows the **real target** before it opens, so display text can't disguise it (ux.md §5.3). `onHyperlink` lets the app veto; when it is given, the chip's "Open" has no `href`, so a middle click, the context menu or a drag can't bypass it. A link to a sheet that isn't shown (`veryHidden`, or `hidden` without `showHiddenSheets`) is blocked and never names that sheet. Disallowed links are plain text with an explanation |
 | Network access caused by a file (tracking pixels, external images, fonts, linked data) | Phase 1 fetches nothing. Fonts are never downloaded (font map uses installed fonts only, ux.md §8.3). Images and external links are not read. Phase 4 images come from the package's own parts as `blob:` URLs, never remote |
 | Macros | `.xlsm` VBA parts are not read (engine §5.2) and never run |
 | UI spoofing (a sheet styled to look like a login form or the app's own UI) | The grid is visually contained: its own border, headers and sheet tabs stay visible. Cell content can't draw outside its cell area except text overflow into empty cells |
