@@ -321,6 +321,13 @@ export const XlsxViewer: ForwardRefExoticComponent<XlsxViewerProps & RefAttribut
       scrollPos.current = saved?.scroll ?? { top: 0, left: 0 };
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [rs]);
+    // A pending target only belongs to the sheet change its own jump caused: if the render that follows the jump
+    // doesn't show that sheet (a controlled `sheet` the app didn't change), it is dropped, so a later change can't land on it.
+    const [jumps, setJumps] = useState(0);
+    useEffect(() => {
+      if (pending.current && pending.current.sheet !== rs?.sheet) pending.current = null;
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [jumps]);
 
     const grid = useRef<GridHandle>(null);
     const [announce, setAnnounce] = useState('');
@@ -346,7 +353,10 @@ export const XlsxViewer: ForwardRefExoticComponent<XlsxViewerProps & RefAttribut
           if (select) setSelectionRaw(single(cell));
         } else {
           changeSheet(target);
-          if (select) pending.current = { sheet: target, selection: single(cell) };
+          if (select) {
+            pending.current = { sheet: target, selection: single(cell) };
+            setJumps((n) => n + 1);
+          }
         }
         requestAnimationFrame(() => grid.current?.scrollToCell(cell));
       },

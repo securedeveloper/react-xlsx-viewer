@@ -225,6 +225,23 @@ describe('links', () => {
     }
   });
 
+  it('XLV-40: with a controlled sheet the app does not change, a followed link leaves no target behind', () => {
+    const wb = twoSheets();
+    const onHyperlink = vi.fn();
+    const onSheetChange = vi.fn();
+    const { rerender } = render(<XlsxViewer source={wb} sheet={0} onSheetChange={onSheetChange} onHyperlink={onHyperlink} />);
+    fireEvent.keyDown(active(), { key: 'Enter', altKey: true });
+    expect(onHyperlink.mock.calls).toEqual([[{ kind: 'internal', sheet: 1, ref: 'C5' }]]);
+    expect(onSheetChange.mock.calls).toEqual([[1]]);
+    expect(screen.getByRole('grid', { name: 'Sheet: One' })).toBeTruthy();
+    expect(addressBox()).toBe('A1');
+    // Later the app shows Two for its own reasons: Two's own selection, not the link's target.
+    rerender(<XlsxViewer source={wb} sheet={1} onSheetChange={onSheetChange} onHyperlink={onHyperlink} />);
+    expect(screen.getByRole('grid', { name: 'Sheet: Two' })).toBeTruthy();
+    expect(addressBox()).toBe('A1');
+    expect(active()).toBe(cell(0, 0));
+  });
+
   it('XLV-40: scrollTo another sheet selects its target there', () => {
     const ref = createRef<XlsxViewerHandle>();
     const { unmount } = render(<XlsxViewer ref={ref} source={twoSheets()} />);
