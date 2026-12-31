@@ -56,6 +56,10 @@ const useIsoLayoutEffect = typeof window === 'undefined' ? useEffect : useLayout
 
 /** Rows and columns rendered beyond the viewport on each side. Set from the Performance harness (docs/api.md §9). */
 export const OVERSCAN = { rows: 6, cols: 3 } as const;
+/** Cells read, per rendered row, to the left of the window for text that spills into it (docs/ux.md §2). */
+export const SPILL_LOOKBACK = 64;
+/** Test hook: called for each cell the spill look-back reads. */
+export const spillProbe: { read?: ((row: number) => void) | undefined } = {};
 const HEADER_H = 20;
 
 export interface GridHandle {
@@ -166,6 +170,24 @@ function linkTitle(cell: RenderCell | null): string | undefined {
   return h.kind === 'external' ? h.href : h.ref;
 }
 
+/** Text that may spill into empty neighbours: unwrapped, not shrunk, not merged, general- or left-aligned text. */
+function spills(cell: RenderCell): boolean {
+  const a = cell.style.align;
+  return !cell.merge && !a.wrap && !a.shrink && (cell.type === 'string' || cell.type === 'richText') && cell.align === 'left' && a.direction !== 'rtl' && (a.horizontal === 'general' || a.horizontal === 'left');
+}
+
+/**
+ * The part of a merge on the other side of a freeze line: the anchor's fill and outer borders, without its
+ * content. `below` and `right` say which lines it is past (its top or left edge is then inside the merge).
+ */
+function continuationOf(cell: RenderCell, below: boolean, right: boolean): RenderCell {
+  const { diagonalUp: _up, diagonalDown: _down, ...border } = cell.style.border;
+  const edges: RenderCell['edges'] = {};
+  if (!below && cell.edges.top) edges.top = cell.edges.top;
+  if (!right && cell.edges.left) edges.left = cell.edges.left;
+  return { text: '', value: null, type: cell.type, style: { ...cell.style, border }, edges, ...(cell.merge ? { merge: cell.merge } : {}), align: cell.align };
+}
+
 const H_ALIGN: Record<string, CSSProperties['justifyContent']> = { left: 'flex-start', center: 'center', right: 'flex-end' };
 const V_ALIGN: Record<string, CSSProperties['alignItems']> = { top: 'flex-start', center: 'center', bottom: 'flex-end', justify: 'stretch', distributed: 'stretch' };
 
@@ -194,12 +216,18 @@ interface CellViewProps {
   /** Autofilter buttons in this cell: each at the bottom-right corner of a header cell, as offsets in px from the cell's start and top. */
   filters: ReadonlyArray<{ x: number; y: number }> | undefined;
   filterLabel: string;
+  /** Sides ('b', 'l', 'r') where a merge is cut at a freeze line: the active outline is not drawn there. */
+  cut?: string | undefined;
+  /** Drawn for the eye only (aria-hidden, not a grid cell): a merge's part past a freeze line, without content, or text spilling from left of the window. */
+  decorative?: 'continuation' | 'spill' | undefined;
 }
 
 const CellView = memo(function CellView(p: CellViewProps): ReactElement {
   const { cell, zoom: z } = p;
   const style: CSSProperties = { width: p.width, minWidth: p.width, height: p.height };
   if (p.sticky !== null) Object.assign(style, { position: 'sticky', insetInlineStart: p.sticky, zIndex: 2 });
+  // The active outline on ::after reaches past a cut side, where the cell clips it.
+  if (p.active && p.cut) (style as Record<string, string>)['--xv-active-inset'] = `0 ${p.cut.includes('r') ? '-4px' : '0'} ${p.cut.includes('b') ? '-4px' : '0'} ${p.cut.includes('l') ? '-4px' : '0'}`;
   const shadows: string[] = [];
   if (p.outline) {
     const w = 2;
@@ -331,20 +359,26 @@ const CellView = memo(function CellView(p: CellViewProps): ReactElement {
   const hasEdges = edges && (edges.top || edges.left || edges.right || edges.bottom);
   const diagUp = cell?.style.border.diagonalUp;
   const diagDown = cell?.style.border.diagonalDown;
+  if (p.decorative === 'continuation') content = null;
+  const a11y = p.decorative
+    ? { 'aria-hidden': true }
+    : {
+        role: 'gridcell',
+        id: p.id,
+        'aria-colindex': p.col + 2,
+        'aria-colspan': cell?.merge && cell.merge.cols > 1 ? cell.merge.cols : undefined,
+        'aria-rowspan': cell?.merge && cell.merge.rows > 1 ? cell.merge.rows : undefined,
+        'aria-selected': p.selected,
+        // Chromium doesn't pass the grid's aria-readonly down to its cells (it reports them as editable), so each cell says it too.
+        'aria-readonly': true,
+        'aria-describedby': p.describedBy,
+        tabIndex: p.active ? 0 : -1,
+      };
   return (
     <div
-      role="gridcell"
-      id={p.id}
-      aria-colindex={p.col + 2}
-      aria-colspan={cell?.merge && cell.merge.cols > 1 ? cell.merge.cols : undefined}
-      aria-rowspan={cell?.merge && cell.merge.rows > 1 ? cell.merge.rows : undefined}
-      aria-selected={p.selected}
-      // Chromium doesn't pass the grid's aria-readonly down to its cells (it reports them as editable), so each cell says it too.
-      aria-readonly="true"
-      aria-describedby={p.describedBy}
-      tabIndex={p.active ? 0 : -1}
-      data-r={p.row}
-      data-c={p.col}
+      {...a11y}
+      data-r={p.decorative === 'spill' ? undefined : p.row}
+      data-c={p.decorative === 'spill' ? undefined : p.col}
       className={`xv-cell${p.active ? ' xv-active' : ''}${p.selected && !p.active ? ' xv-selected' : ''}${p.spill > 0 ? ' xv-spill' : ''}${cell?.noCachedValue ? ' xv-nocache' : ''}${cell?.hyperlink ? ' xv-link' : ''}`}
       title={linkTitle(cell)}
       style={style}
@@ -426,6 +460,8 @@ const RowView = memo(
 interface Window {
   rows: number[];
   cols: number[];
+  /** The first column of the scrolling range (before hidden columns are left out). */
+  c0: number;
 }
 
 function visibleRange(offsetsAt: (px: number) => number, from: number, to: number, frozen: number, count: number, overscan: number): [number, number] {
@@ -518,7 +554,7 @@ export const Grid: ForwardRefExoticComponent<GridProps & RefAttributes<GridHandl
       }
     }
     const grow = new Map<number, number>();
-    for (const cellEl of grid.querySelectorAll<HTMLElement>('.xv-cell')) {
+    for (const cellEl of grid.querySelectorAll<HTMLElement>('.xv-cell[data-r]')) {
       const key = `${cellEl.dataset['r']}:${cellEl.dataset['c']}`;
       if (measured.has(key)) continue;
       measured.add(key);
@@ -540,6 +576,9 @@ export const Grid: ForwardRefExoticComponent<GridProps & RefAttributes<GridHandl
     }
   });
 
+  const frozenCols = useMemo(() => Array.from({ length: fc }, (_, c) => c).filter((c) => !isColHidden(rs, c)), [rs, fc]);
+  const frozenRows = useMemo(() => Array.from({ length: fr }, (_, r) => r).filter((r) => !isRowHidden(rs, r)), [rs, fr]);
+
   // The rendered window.
   const win: Window = useMemo(() => {
     const [r0, r1] = visibleRange((y) => rowAt(rs, y), (scroll.top + frozenH) / z, (scroll.top + view.height - headerH) / z, fr, ext.rows, OVERSCAN.rows);
@@ -551,20 +590,20 @@ export const Grid: ForwardRefExoticComponent<GridProps & RefAttributes<GridHandl
     // The active cell is always rendered, so focus never lands on a removed node.
     if (selection.active.row >= fr) rows.add(selection.active.row);
     if (selection.active.col >= fc) cols.add(selection.active.col);
-    // Merges that start above or left of the window but reach into it.
-    for (const c of [...cols]) {
+    // Merges that start above or left of the window but reach into it. A merge from the frozen panes continues
+    // past the freeze line from the first scrolling row or column (see renderRowCells).
+    for (const c of [...frozenCols, ...cols]) {
       const m = mergeAt(rs, r0, c);
-      if (m && m.anchor.row < r0 && m.anchor.row >= fr) rows.add(m.anchor.row);
+      const top = m ? Math.max(m.anchor.row, fr) : r0;
+      if (top < r0) rows.add(top);
     }
-    for (const r of [...rows]) {
+    for (const r of [...frozenRows, ...rows]) {
       const m = mergeAt(rs, r, c0);
-      if (m && m.anchor.col < c0 && m.anchor.col >= fc) cols.add(m.anchor.col);
+      const start = m ? Math.max(m.anchor.col, fc) : c0;
+      if (start < c0) cols.add(start);
     }
-    return { rows: [...rows].sort((a, b) => a - b), cols: [...cols].sort((a, b) => a - b) };
-  }, [rs, geometry, scroll, view, z, fr, fc, frozenH, frozenW, headerH, headerW, ext.rows, ext.cols, selection.active.row, selection.active.col]);
-
-  const frozenCols = useMemo(() => Array.from({ length: fc }, (_, c) => c).filter((c) => !isColHidden(rs, c)), [rs, fc]);
-  const frozenRows = useMemo(() => Array.from({ length: fr }, (_, r) => r).filter((r) => !isRowHidden(rs, r)), [rs, fr]);
+    return { rows: [...rows].sort((a, b) => a - b), cols: [...cols].sort((a, b) => a - b), c0 };
+  }, [rs, geometry, scroll, view, z, fr, fc, frozenH, frozenW, headerH, headerW, ext.rows, ext.cols, selection.active.row, selection.active.col, frozenCols, frozenRows]);
 
   // Selection helpers.
   const outlineOf = useCallback(
@@ -747,10 +786,21 @@ export const Grid: ForwardRefExoticComponent<GridProps & RefAttributes<GridHandl
     return out.length ? out : undefined;
   };
 
-  // Row content: [row header][frozen cells][spacer][window cells...].
+  // Row content: [row header][frozen cells][text spilling from left of the window][spacer][window cells...].
   const renderRowCells = (r: number): ReactNode[] => {
     const out: ReactNode[] = [];
     const h = rowHeight(rs, r) * z;
+    /** Width in px the text of cols[i] spills into: the empty cells after it in the list, passing over hidden columns. */
+    const spillFrom = (row: number, cols: number[], i: number): number => {
+      let spill = 0;
+      for (let j = i + 1; j < cols.length && colLeft(rs, cols[j]!) === colLeft(rs, cols[j - 1]! + 1); j++) {
+        const next = renderCell(rs, row, cols[j]!);
+        if (next && (next.text !== '' || next.merge)) break;
+        if (mergeAt(rs, row, cols[j]!)) break;
+        spill += colWidth(rs, cols[j]!) * z;
+      }
+      return spill;
+    };
     const pushCells = (cols: number[], sticky: boolean): void => {
       let x = sticky ? 0 : colLeft(rs, fc);
       for (let i = 0; i < cols.length; i++) {
@@ -758,33 +808,48 @@ export const Grid: ForwardRefExoticComponent<GridProps & RefAttributes<GridHandl
         const left = colLeft(rs, c);
         if (left > x) out.push(<div key={`s${c}`} className="xv-spacer" aria-hidden="true" style={{ width: (left - x) * z, minWidth: (left - x) * z }} />);
         const m = mergeAt(rs, r, c);
-        if (m && (m.anchor.row !== r || m.anchor.col !== c)) {
-          // Covered: horizontally by an anchor in this row (already drawn), or vertically from above (leave the space).
-          if (m.anchor.row !== r) out.push(<div key={`v${c}`} className="xv-spacer" aria-hidden="true" style={{ width: colWidth(rs, c) * z, minWidth: colWidth(rs, c) * z }} />);
+        // A merge is drawn as one part per pane, clipped at the freeze lines: the part with the anchor carries the
+        // content, a part past a line starts in the first scrolling row or column and continues the anchor's look.
+        const top = m ? (r < fr ? m.anchor.row : Math.max(m.anchor.row, fr)) : r;
+        const start = m ? (c < fc ? m.anchor.col : Math.max(m.anchor.col, fc)) : c;
+        if (top !== r || start !== c) {
+          // Covered: horizontally by a part in this row (already drawn), or vertically from above (leave the space).
+          if (top !== r) out.push(<div key={`v${c}`} className="xv-spacer" aria-hidden="true" style={{ width: colWidth(rs, c) * z, minWidth: colWidth(rs, c) * z }} />);
           x = left + colWidth(rs, c);
           continue;
         }
-        const cell = renderCell(rs, r, c);
+        const continuation = m !== null && (m.anchor.row !== r || m.anchor.col !== c);
+        const anchorCell = m && continuation ? renderCell(rs, m.anchor.row, m.anchor.col) : null;
+        const cell = continuation ? (anchorCell && m ? continuationOf(anchorCell, m.anchor.row !== r, m.anchor.col !== c) : null) : renderCell(rs, r, c);
         let w = colWidth(rs, c);
         let hh = h;
-        if (cell?.merge) {
-          w = colLeft(rs, c + cell.merge.cols) - left;
-          hh = (rowTop(rs, r + cell.merge.rows) - rowTop(rs, r)) * z;
-          // Skip the columns the merge covers in this row.
-          while (i + 1 < cols.length && cols[i + 1]! < c + cell.merge.cols) i++;
+        let rows = 1;
+        let span = 1;
+        let edgeB = r === fr - 1;
+        let edgeR = c === fc - 1;
+        // The merge is selected as one cell: each part shows the sides of the outline that are its own.
+        const ar = m ? m.anchor.row : r;
+        const ac = m ? m.anchor.col : c;
+        const anchorActive = selection.active.row === ar && selection.active.col === ac;
+        let outline = multi || anchorActive ? outlineOf(ar, ac, m ? m.range.end.row - ar + 1 : 1, m ? m.range.end.col - ac + 1 : 1) : '';
+        let cut = '';
+        if (m) {
+          const endRow = r < fr ? Math.min(m.range.end.row, fr - 1) : m.range.end.row;
+          const endCol = c < fc ? Math.min(m.range.end.col, fc - 1) : m.range.end.col;
+          if (endRow < m.range.end.row) edgeB = true;
+          if (endCol < m.range.end.col) edgeR = true;
+          const sides = { t: r === ar, b: endRow === m.range.end.row, [rtl ? 'r' : 'l']: c === ac, [rtl ? 'l' : 'r']: endCol === m.range.end.col };
+          outline = [...outline].filter((side) => sides[side]).join('');
+          cut = `${sides['b'] ? '' : 'b'}${sides[rtl ? 'l' : 'r'] ? '' : rtl ? 'l' : 'r'}`;
+          rows = endRow - r + 1;
+          span = endCol - c + 1;
+          w = colLeft(rs, endCol + 1) - left;
+          hh = (rowTop(rs, endRow + 1) - rowTop(rs, r)) * z;
+          // Skip the columns the part covers in this row.
+          while (i + 1 < cols.length && cols[i + 1]! <= endCol) i++;
         }
-        let spill = 0;
-        if (cell && !cell.merge && !cell.style.align.wrap && !cell.style.align.shrink && (cell.type === 'string' || cell.type === 'richText') && cell.align === 'left' && cell.style.align.direction !== 'rtl' && (cell.style.align.horizontal === 'general' || cell.style.align.horizontal === 'left')) {
-          for (let j = i + 1; j < cols.length && cols[j] === cols[j - 1]! + 1; j++) {
-            const next = renderCell(rs, r, cols[j]!);
-            if (next && (next.text !== '' || next.merge)) break;
-            if (mergeAt(rs, r, cols[j]!)) break;
-            spill += colWidth(rs, cols[j]!) * z;
-          }
-        }
-        const isActive = selection.active.row === r && selection.active.col === c;
-        const span = cell?.merge;
-        const filters = filtersAt(r, c, span?.rows ?? 1, span?.cols ?? 1);
+        const spill = cell && spills(cell) ? spillFrom(r, cols, i) : 0;
+        const isActive = !continuation && anchorActive;
         out.push(
           <CellView
             key={c}
@@ -796,21 +861,69 @@ export const Grid: ForwardRefExoticComponent<GridProps & RefAttributes<GridHandl
             spill={spill}
             zoom={z}
             active={isActive}
-            selected={selection.ranges.some((rg) => contains(rg, r, c))}
-            outline={multi || isActive ? outlineOf(r, c, span?.rows ?? 1, span?.cols ?? 1) : ''}
+            // The active cell has no tint, nor have the other parts of an active merge.
+            selected={!(continuation && anchorActive) && selection.ranges.some((rg) => contains(rg, ar, ac))}
+            outline={outline}
+            cut={cut}
             sticky={sticky ? headerW + left * z : null}
             gridLines={props.showGridLines}
             rtl={rtl}
-            frozenEdge={`${r === fr - 1 ? 'b' : ''}${c === fc - 1 ? 'r' : ''}`}
+            frozenEdge={`${edgeB ? 'b' : ''}${edgeR ? 'r' : ''}`}
             fonts={props.fonts}
             id={`${idBase}-${r}-${c}`}
             describedBy={isActive && props.activeDescription ? `${idBase}-desc` : undefined}
-            filters={filters}
+            filters={filtersAt(r, c, rows, span)}
             filterLabel={labels.filterButton}
+            decorative={continuation ? 'continuation' : undefined}
           />,
         );
         x = left + w;
       }
+    };
+    // Text left of the window that spills into it: when the first scrolling column is empty, look back (through
+    // hidden and frozen columns, at most SPILL_LOOKBACK cells) to the first cell that isn't empty. If that cell's
+    // text spills, draw the text where the cell is, for the eye only; it passes under the frozen panes.
+    const spillBack = (): ReactNode => {
+      const first = win.cols.findIndex((c) => c >= win.c0);
+      const c0 = win.cols[first];
+      if (c0 === undefined || mergeAt(rs, r, c0) || renderCell(rs, r, c0)?.text) return null;
+      for (let c = c0 - 1, n = 0; c >= 0 && n < SPILL_LOOKBACK; c--, n++) {
+        spillProbe.read?.(r);
+        if (isColHidden(rs, c)) continue;
+        if (mergeAt(rs, r, c)) return null;
+        const cell = renderCell(rs, r, c);
+        if (!cell?.text) continue;
+        if (!spills(cell)) return null;
+        // The text reaches over the empty cells up to the window (all looked at), then on through the window.
+        const spill = (colLeft(rs, c0) - colLeft(rs, c + 1)) * z + colWidth(rs, c0) * z + spillFrom(r, win.cols, first);
+        return (
+          <div key="spill" className="xv-spill-back" aria-hidden="true" style={{ insetInlineStart: headerW + colLeft(rs, c) * z, height: h }}>
+            <CellView
+              cell={cell}
+              row={r}
+              col={c}
+              width={colWidth(rs, c) * z}
+              height={h}
+              spill={spill}
+              zoom={z}
+              active={false}
+              selected={false}
+              outline=""
+              sticky={null}
+              gridLines={false}
+              rtl={rtl}
+              frozenEdge=""
+              fonts={props.fonts}
+              id=""
+              describedBy={undefined}
+              filters={undefined}
+              filterLabel=""
+              decorative="spill"
+            />
+          </div>
+        );
+      }
+      return null;
     };
     if (showHeaders) {
       const hiddenBefore = r > 0 && isRowHidden(rs, r - 1);
@@ -834,17 +947,21 @@ export const Grid: ForwardRefExoticComponent<GridProps & RefAttributes<GridHandl
       );
     }
     pushCells(frozenCols, true);
+    const back = spillBack();
+    if (back) out.push(back);
     pushCells(win.cols, false);
     return out;
   };
 
   // What a row's rendering depends on besides its index: the shared context, its columns and its part of the selection.
-  const ctx = useMemo(() => ({}), [rs, geometry, z, fc, headerW, props.showGridLines, props.fonts, autoFilter, idBase, labels, props.activeDescription, multi, rtl, showHeaders]);
-  const colsKey = win.cols.join(',');
+  const ctx = useMemo(() => ({}), [rs, geometry, z, fr, fc, headerW, props.showGridLines, props.fonts, autoFilter, idBase, labels, props.activeDescription, multi, rtl, showHeaders]);
+  const colsKey = `${win.c0}:${win.cols.join(',')}`;
   const selKey = (r: number): string => {
     let k = '';
     for (const rg of selection.ranges) if (r >= rg.start.row - 1 && r <= rg.end.row + 1) k += `${rg.start.row},${rg.start.col},${rg.end.row},${rg.end.col};`;
     if (selection.active.row === r) k += `a${selection.active.col}`;
+    // Row fr holds the parts of merges from the frozen rows past the freeze line: they follow the whole selection.
+    if (r === fr && fr > 0) k += `|${selection.active.row},${selection.active.col};${selection.ranges.map((rg) => `${rg.start.row},${rg.start.col},${rg.end.row},${rg.end.col}`).join(';')}`;
     return k;
   };
   const renderRow = (r: number, top: number): ReactElement => (
