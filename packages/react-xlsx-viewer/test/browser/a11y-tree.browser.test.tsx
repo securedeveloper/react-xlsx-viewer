@@ -16,6 +16,7 @@ import '../../src/styles.css';
 import type { AxNode, AxSnapshot } from '../../vitest.browser.config';
 import { CORPUS } from '../fixtures/corpus';
 import { externalTargets } from './hostile-files';
+import { toUint8Array } from 'javascript-excel';
 
 declare module 'vitest/browser' {
   interface BrowserCommands {
@@ -276,5 +277,17 @@ describe('screen-reader pre-pass (Chromium accessibility tree)', () => {
     await userEvent.tab({ shift: true });
     expect(document.activeElement).toBe(cell);
     expect(focused(await ax())).toMatchObject({ role: 'gridcell', name: '15' });
+  });
+
+  it('16. an autofilter header cell: its text is the name, the filter explanation the description, said once (XLV-37)', async () => {
+    await open(await toUint8Array({ sheets: [{ name: 'S', rows: [[{ value: 'Name' }, { value: 'Sales' }], [{ value: 'Ada' }, { value: 1 }]], autoFilter: 'A1:B2' }] }));
+    await enterGrid();
+    await userEvent.keyboard('{Control>}{Home}{/Control}');
+    let s = await ax();
+    expect(focused(s)).toMatchObject({ role: 'gridcell', name: 'Name', description: DEFAULT_LABELS.filterButton });
+    await userEvent.keyboard('{ArrowDown}');
+    s = await ax();
+    expect(focused(s)).toMatchObject({ role: 'gridcell', name: 'Ada' });
+    expect(focused(s).description).toBe('');
   });
 });

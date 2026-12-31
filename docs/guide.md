@@ -247,4 +247,4 @@ In the sheet tabs: Left and Right move between tabs, Home and End go to the firs
 
 ## 15. What isn't shown
 
-This is phase 1, a read-only viewer. When a file has content the viewer doesn't draw yet (charts, images, comments, pivot tables, form controls, data connections, external links, macros), a notice above the grid says so and lists it, so nobody takes the sheet for complete when it isn't. Conditional formatting and data validation aren't shown yet either. Autofilter buttons are shown but can't filter. Nothing is calculated and macros never run, in any phase.
+This is phase 1, a read-only viewer. When a file has content the viewer doesn't draw yet (charts, images, comments, pivot tables, form controls, data connections, external links, macros), a notice above the grid says so and lists it, so nobody takes the sheet for complete when it isn't. Conditional formatting and data validation aren't shown yet either. Autofilter buttons are shown, muted, but can't sort or filter yet; hovering a header cell or making it the active cell says so. Nothing is calculated and macros never run, in any phase.
