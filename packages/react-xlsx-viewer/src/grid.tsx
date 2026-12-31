@@ -331,7 +331,7 @@ const CellView = memo(function CellView(p: CellViewProps): ReactElement {
   const hasEdges = edges && (edges.top || edges.left || edges.right || edges.bottom);
   const diagUp = cell?.style.border.diagonalUp;
   const diagDown = cell?.style.border.diagonalDown;
-  return (
+  const view = (
     <div
       role="gridcell"
       id={p.id}
@@ -390,13 +390,23 @@ const CellView = memo(function CellView(p: CellViewProps): ReactElement {
           </button>
         );
       })}
-      {p.filters ? (
-        // Shown by CSS while the cell is hovered or focused (styles.css); screen readers get it from the description.
-        <span className="xv-filter-tip" aria-hidden="true">
-          {p.filterLabel}
-        </span>
-      ) : null}
     </div>
+  );
+  if (!p.filters) return view;
+  // The buttons' explanation, shown by CSS while the cell is hovered or focused (styles.css); screen readers get it
+  // from the cell's description. It sits in a layer of its own laid over the cell (same box, sticky like the cell)
+  // rather than inside it, so the cell keeps clipping its own text and its tooltip is stacked above the neighbours.
+  return (
+    <>
+      {view}
+      <span
+        className="xv-filter-layer"
+        aria-hidden="true"
+        style={{ width: p.width, minWidth: p.width, height: p.height, marginInlineStart: -p.width, ...(p.sticky !== null ? { position: 'sticky', insetInlineStart: p.sticky } : {}) }}
+      >
+        <span className="xv-filter-tip">{p.filterLabel}</span>
+      </span>
+    </>
   );
 });
 

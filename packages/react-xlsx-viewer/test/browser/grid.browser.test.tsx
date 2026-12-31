@@ -359,10 +359,10 @@ describe('grid in Chromium', () => {
     });
     await nextFrame();
     const cellAt = (r: number, c: number): HTMLElement => document.querySelector<HTMLElement>(`[data-r="${r}"][data-c="${c}"]`)!;
-    const tip = (c: number): HTMLElement => cellAt(0, c).querySelector<HTMLElement>('.xv-filter-tip')!;
+    const tip = (c: number): HTMLElement => cellAt(0, c).nextElementSibling!.querySelector<HTMLElement>('.xv-filter-tip')!;
     const shown = (c: number): boolean => getComputedStyle(tip(c)).display !== 'none' && tip(c).getBoundingClientRect().height > 0;
     expect(tip(0).textContent).toBe(DEFAULT_LABELS.filterButton);
-    expect(cellAt(1, 0).querySelector('.xv-filter-tip')).toBeNull();
+    expect(document.querySelectorAll('.xv-filter-tip')).toHaveLength(2);
     // Nothing is shown while the pointer is elsewhere and the header cells aren't focused.
     await userEvent.hover(cellAt(2, 1));
     expect(shown(0)).toBe(false);
@@ -397,5 +397,110 @@ describe('grid in Chromium', () => {
     expect(shown(1)).toBe(false);
     await userEvent.hover(cellAt(2, 0));
     expect(shown(0)).toBe(false);
+  });
+
+  // The tooltip takes no pointer events (hovering it must not end the cell's hover), so hit-testing, which follows
+  // the painted order, looks through it unless it is made hit-testable for the check.
+  const topmostAt = (tip: HTMLElement, x: number, y: number): Element | null => {
+    tip.style.pointerEvents = 'auto';
+    const el = document.elementFromPoint(x, y);
+    tip.style.pointerEvents = '';
+    return el;
+  };
+  const tipOf = (r: number, c: number): HTMLElement => document.querySelector<HTMLElement>(`[data-r="${r}"][data-c="${c}"] + .xv-filter-layer > .xv-filter-tip`)!;
+  const cellEl = (r: number, c: number): HTMLElement => document.querySelector<HTMLElement>(`[data-r="${r}"][data-c="${c}"]`)!;
+  const expectOnTop = (tip: HTMLElement): void => {
+    const box = tip.getBoundingClientRect();
+    expect(box.height).toBeGreaterThan(0);
+    const y = box.top + box.height / 2;
+    for (const x of [box.left + 4, box.left + box.width / 2, box.right - 4]) expect(topmostAt(tip, x, y)?.closest('.xv-filter-tip')).toBe(tip);
+  };
+
+  it('stacks the filter tooltip above a frozen first column (XLV-37)', async () => {
+    mount({
+      source: {
+        sheets: [{
+          name: 'S',
+          rows: [[{ value: 'Name' }, { value: 'Sales' }], ...Array.from({ length: 6 }, (_, i) => [{ value: `Person ${i}` }, { value: i }])],
+          autoFilter: 'A1:B7',
+          view: { freeze: { rows: 0, cols: 1 } },
+        }],
+      },
+    });
+    await nextFrame();
+    expect(cellEl(1, 0).style.position).toBe('sticky');
+    await userEvent.hover(cellEl(0, 0));
+    expectOnTop(tipOf(0, 0));
+  });
+
+  it('stacks the filter tooltip of a merged header cell above the active cell under it (XLV-37)', async () => {
+    mount({
+      source: {
+        sheets: [{
+          name: 'S',
+          rows: [[{ value: 'Sales' }, undefined], [{ value: 1 }, { value: 2 }], [{ value: 3 }, { value: 4 }]],
+          merges: ['A1:B1'],
+          autoFilter: 'A1:B3',
+        }],
+      },
+      defaultSelection: { ranges: [{ start: { row: 1, col: 0 }, end: { row: 1, col: 0 } }], active: { row: 1, col: 0 } },
+    });
+    await nextFrame();
+    expect(cellEl(1, 0).classList.contains('xv-active')).toBe(true);
+    await userEvent.hover(cellEl(0, 0));
+    expectOnTop(tipOf(0, 0));
+  });
+
+  it('keeps the column letters above a focused header cell\'s tooltip while scrolling (XLV-37)', async () => {
+    mount({
+      source: { sheets: [{ name: 'S', rows: [['Name', 'Sales'], ...Array.from({ length: 80 }, (_, i) => [`Person ${i}`, i])], autoFilter: 'A1:B81' }] },
+    });
+    await nextFrame();
+    await userEvent.hover(cellEl(5, 1));
+    cellEl(0, 0).focus();
+    await nextFrame();
+    const tip = tipOf(0, 0);
+    const scroller = document.querySelector<HTMLElement>('.xv-scroll')!;
+    const header = document.querySelector<HTMLElement>('.xv-header-row')!.getBoundingClientRect();
+    // Scroll until the tooltip's top is just inside the column-letter row.
+    scroller.scrollTop = tip.getBoundingClientRect().top - header.top - 2;
+    scroller.dispatchEvent(new Event('scroll'));
+    await nextFrame();
+    expect(document.activeElement).toBe(cellEl(0, 0));
+    const box = tip.getBoundingClientRect();
+    const head = document.querySelector<HTMLElement>('.xv-header-row')!.getBoundingClientRect();
+    expect(box.top).toBeLessThan(head.bottom - 4);
+    expect(box.bottom).toBeGreaterThan(head.bottom);
+    const y = (Math.max(box.top, head.top) + head.bottom) / 2;
+    expect(topmostAt(tip, box.left + 10, y)?.closest('[role="columnheader"]')).not.toBeNull();
+    // Below the column letters the tooltip is still on top.
+    expect(topmostAt(tip, box.left + 10, (head.bottom + box.bottom) / 2)?.closest('.xv-filter-tip')).toBe(tip);
+  });
+
+  it('keeps a wrapped header\'s text clipped to its cell while the tooltip shows (XLV-37)', async () => {
+    mount({
+      source: {
+        sheets: [{
+          name: 'S',
+          rows: [['Title'], [{ value: 'a long header that wraps over many lines '.repeat(4), style: { alignment: { wrapText: true } } }], ['x'], ['y']],
+          rowProps: [undefined, { height: 15 }],
+          colProps: [{ width: 12 }],
+          autoFilter: 'A2:A4',
+        }],
+      },
+    });
+    await nextFrame();
+    await nextFrame();
+    const head = cellEl(1, 0);
+    const box = head.getBoundingClientRect();
+    // The text is taller than its stored row height, so the cell is what clips it.
+    expect(head.querySelector<HTMLElement>('.xv-text')!.getBoundingClientRect().height).toBeGreaterThan(box.height + 10);
+    await userEvent.hover(head);
+    expect(getComputedStyle(tipOf(1, 0)).display).toBe('block');
+    expect(getComputedStyle(head).overflow).toBe('hidden');
+    // Just above the header cell, inside A1, the point belongs to A1, not to the header's text.
+    expect(document.elementFromPoint(box.left + box.width / 2, box.top - 3)?.closest('[data-r]')?.getAttribute('data-r')).toBe('0');
+    // Just below it, the tooltip (not the header's text) is drawn.
+    expect(topmostAt(tipOf(1, 0), box.left + 6, box.bottom + 8)?.closest('.xv-filter-tip')).toBe(tipOf(1, 0));
   });
 });

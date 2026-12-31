@@ -282,13 +282,16 @@ describe('autofilter buttons (issue #19)', () => {
   it('explains itself: the default text, a tooltip in the header cell and the active cell\'s description (XLV-37)', () => {
     expect(DEFAULT_LABELS.filterButton).toBe('Sorting and filtering are not available in this viewer yet');
     render(<XlsxViewer source={filtered('A1:C2')} locale="en-US" />);
-    // Each header cell with a button carries the tooltip text (shown by CSS on hover and focus), hidden from screen readers.
+    // Each header cell with a button is followed by its tooltip layer (shown by CSS on hover and focus), hidden from screen readers.
     for (const c of [0, 2]) {
-      const tip = cell(0, c).querySelector<HTMLElement>('.xv-filter-tip')!;
+      const layer = cell(0, c).nextElementSibling!;
+      expect(layer.className).toBe('xv-filter-layer');
+      const tip = layer.querySelector<HTMLElement>('.xv-filter-tip')!;
       expect(tip.textContent).toBe(DEFAULT_LABELS.filterButton);
-      expect(tip.getAttribute('aria-hidden')).toBe('true');
+      expect(layer.getAttribute('aria-hidden')).toBe('true');
     }
-    expect(cell(1, 0).querySelector('.xv-filter-tip')).toBeNull();
+    expect(cell(1, 0).nextElementSibling?.className).not.toBe('xv-filter-layer');
+    expect(document.querySelectorAll('.xv-filter-tip')).toHaveLength(2);
     // A1 is active: its description is the label.
     const id = cell(0, 0).getAttribute('aria-describedby');
     expect(id).toBeTruthy();
@@ -313,7 +316,7 @@ describe('autofilter buttons (issue #19)', () => {
     unmount();
     render(<XlsxViewer source={filtered('$A$1:$C$2')} locale="en-US" labels={{ filterButton: 'Filtre' }} />);
     expect([...document.querySelectorAll('.xv-filter')].map((b) => b.getAttribute('aria-label'))).toEqual(['Filtre', 'Filtre']);
-    expect(cell(0, 0).querySelector('.xv-filter-tip')!.textContent).toBe('Filtre');
+    expect(cell(0, 0).nextElementSibling!.querySelector('.xv-filter-tip')!.textContent).toBe('Filtre');
     expect(document.getElementById(cell(0, 0).getAttribute('aria-describedby')!)!.textContent).toBe('Filtre');
   });
 });

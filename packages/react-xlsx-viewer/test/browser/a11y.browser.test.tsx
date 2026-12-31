@@ -123,7 +123,7 @@ describe.each(['light', 'dark'] as const)('axe, %s theme', (scheme) => {
     const el = await mount({ source: workbook, defaultSelection: { ranges: [{ start: { row: 0, col: 1 }, end: { row: 0, col: 1 } }], active: { row: 0, col: 1 } } });
     el.querySelector<HTMLElement>('[data-r="0"][data-c="1"]')!.focus();
     await nextFrame();
-    expect(getComputedStyle(el.querySelector('[data-r="0"][data-c="1"] .xv-filter-tip')!).display).not.toBe('none');
+    expect(getComputedStyle(el.querySelector('[data-r="0"][data-c="1"] + .xv-filter-layer > .xv-filter-tip')!).display).not.toBe('none');
     await audit(el);
   });
 
