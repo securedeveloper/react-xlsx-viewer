@@ -136,7 +136,7 @@
 .xv-cell.xv-selected::after { background: var(--xv-selection); }
 /* The active outline is drawn above text spilling over the cell (z-index 1) and below the sticky frozen panes (2). */
 .xv-cell.xv-active { outline: none; }
-.xv-cell.xv-active::after { outline: 2px solid var(--xv-selection-line); outline-offset: -2px; z-index: 1; }
+.xv-cell.xv-active::after { inset: var(--xv-active-inset, 0); outline: 2px solid var(--xv-selection-line); outline-offset: -2px; z-index: 1; }
 .xv-cell.xv-nocache::before { content: ''; position: absolute; top: 0; right: 0; border-style: solid; border-width: 0 6px 6px 0; border-color: transparent var(--xv-muted) transparent transparent; }
 .xv-spacer { flex: none; }
 /* Text spilling into the window from a cell left of it: for the eye only, above empty cells, below the frozen panes. */

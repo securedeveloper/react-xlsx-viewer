@@ -216,6 +216,8 @@ interface CellViewProps {
   /** Autofilter buttons in this cell: each at the bottom-right corner of a header cell, as offsets in px from the cell's start and top. */
   filters: ReadonlyArray<{ x: number; y: number }> | undefined;
   filterLabel: string;
+  /** Sides ('b', 'l', 'r') where a merge is cut at a freeze line: the active outline is not drawn there. */
+  cut?: string | undefined;
   /** Drawn for the eye only (aria-hidden, not a grid cell): a merge's part past a freeze line, without content, or text spilling from left of the window. */
   decorative?: 'continuation' | 'spill' | undefined;
 }
@@ -224,6 +226,8 @@ const CellView = memo(function CellView(p: CellViewProps): ReactElement {
   const { cell, zoom: z } = p;
   const style: CSSProperties = { width: p.width, minWidth: p.width, height: p.height };
   if (p.sticky !== null) Object.assign(style, { position: 'sticky', insetInlineStart: p.sticky, zIndex: 2 });
+  // The active outline on ::after reaches past a cut side, where the cell clips it.
+  if (p.active && p.cut) (style as Record<string, string>)['--xv-active-inset'] = `0 ${p.cut.includes('r') ? '-4px' : '0'} ${p.cut.includes('b') ? '-4px' : '0'} ${p.cut.includes('l') ? '-4px' : '0'}`;
   const shadows: string[] = [];
   if (p.outline) {
     const w = 2;
@@ -823,11 +827,20 @@ export const Grid: ForwardRefExoticComponent<GridProps & RefAttributes<GridHandl
         let span = 1;
         let edgeB = r === fr - 1;
         let edgeR = c === fc - 1;
+        // The merge is selected as one cell: each part shows the sides of the outline that are its own.
+        const ar = m ? m.anchor.row : r;
+        const ac = m ? m.anchor.col : c;
+        const anchorActive = selection.active.row === ar && selection.active.col === ac;
+        let outline = multi || anchorActive ? outlineOf(ar, ac, m ? m.range.end.row - ar + 1 : 1, m ? m.range.end.col - ac + 1 : 1) : '';
+        let cut = '';
         if (m) {
           const endRow = r < fr ? Math.min(m.range.end.row, fr - 1) : m.range.end.row;
           const endCol = c < fc ? Math.min(m.range.end.col, fc - 1) : m.range.end.col;
           if (endRow < m.range.end.row) edgeB = true;
           if (endCol < m.range.end.col) edgeR = true;
+          const sides = { t: r === ar, b: endRow === m.range.end.row, [rtl ? 'r' : 'l']: c === ac, [rtl ? 'l' : 'r']: endCol === m.range.end.col };
+          outline = [...outline].filter((side) => sides[side]).join('');
+          cut = `${sides['b'] ? '' : 'b'}${sides[rtl ? 'l' : 'r'] ? '' : rtl ? 'l' : 'r'}`;
           rows = endRow - r + 1;
           span = endCol - c + 1;
           w = colLeft(rs, endCol + 1) - left;
@@ -836,7 +849,7 @@ export const Grid: ForwardRefExoticComponent<GridProps & RefAttributes<GridHandl
           while (i + 1 < cols.length && cols[i + 1]! <= endCol) i++;
         }
         const spill = cell && spills(cell) ? spillFrom(r, cols, i) : 0;
-        const isActive = !continuation && selection.active.row === r && selection.active.col === c;
+        const isActive = !continuation && anchorActive;
         out.push(
           <CellView
             key={c}
@@ -848,8 +861,10 @@ export const Grid: ForwardRefExoticComponent<GridProps & RefAttributes<GridHandl
             spill={spill}
             zoom={z}
             active={isActive}
-            selected={!continuation && selection.ranges.some((rg) => contains(rg, r, c))}
-            outline={!continuation && (multi || isActive) ? outlineOf(r, c, rows, span) : ''}
+            // The active cell has no tint, nor have the other parts of an active merge.
+            selected={!(continuation && anchorActive) && selection.ranges.some((rg) => contains(rg, ar, ac))}
+            outline={outline}
+            cut={cut}
             sticky={sticky ? headerW + left * z : null}
             gridLines={props.showGridLines}
             rtl={rtl}
@@ -857,7 +872,7 @@ export const Grid: ForwardRefExoticComponent<GridProps & RefAttributes<GridHandl
             fonts={props.fonts}
             id={`${idBase}-${r}-${c}`}
             describedBy={isActive && props.activeDescription ? `${idBase}-desc` : undefined}
-            filters={continuation ? undefined : filtersAt(r, c, rows, span)}
+            filters={filtersAt(r, c, rows, span)}
             filterLabel={labels.filterButton}
             decorative={continuation ? 'continuation' : undefined}
           />,
@@ -945,6 +960,8 @@ export const Grid: ForwardRefExoticComponent<GridProps & RefAttributes<GridHandl
     let k = '';
     for (const rg of selection.ranges) if (r >= rg.start.row - 1 && r <= rg.end.row + 1) k += `${rg.start.row},${rg.start.col},${rg.end.row},${rg.end.col};`;
     if (selection.active.row === r) k += `a${selection.active.col}`;
+    // Row fr holds the parts of merges from the frozen rows past the freeze line: they follow the whole selection.
+    if (r === fr && fr > 0) k += `|${selection.active.row},${selection.active.col};${selection.ranges.map((rg) => `${rg.start.row},${rg.start.col},${rg.end.row},${rg.end.col}`).join(';')}`;
     return k;
   };
   const renderRow = (r: number, top: number): ReactElement => (

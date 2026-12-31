@@ -416,6 +416,11 @@ describe('grid in Chromium', () => {
       expect(cont.getAttribute('role')).toBeNull();
       expect(getComputedStyle(cont).backgroundColor).toBe('rgb(255, 255, 0)');
       expect(getComputedStyle(cont.querySelector('.xv-edges')!).borderTopWidth).toBe('1px');
+      // No start-side edge at the freeze line, which is inside the merge; the merge's bottom border (the top edge of
+      // the cells below it) runs under B1:C1 too.
+      expect(getComputedStyle(cont.querySelector('.xv-edges')!).borderLeftWidth).toBe('0px');
+      for (const c of [1, 2]) expect(getComputedStyle(cellEl(1, c).querySelector('.xv-edges')!).borderTopWidth).toBe('1px');
+      expect(Math.abs(cellEl(1, 1).getBoundingClientRect().top - cont.getBoundingClientRect().bottom)).toBeLessThanOrEqual(1);
       const contLeft = cont.getBoundingClientRect().left;
       await scrollTo({ left: 30 });
       expect(cont.getBoundingClientRect().left).toBeCloseTo(contLeft - 30, 0);
@@ -480,6 +485,10 @@ describe('grid in Chromium', () => {
       expect(spill).not.toBeNull();
       expect(spill.getAttribute('aria-hidden')).toBe('true');
       expect(spill.textContent).toBe(long);
+      // The glyphs themselves, not just the element's box, reach across the first visible column.
+      const glyphs = document.createRange();
+      glyphs.selectNodeContents(spill.querySelector('.xv-text')!);
+      expect(glyphs.getBoundingClientRect().right).toBeGreaterThan(first.right);
       expect(spill.querySelector('[role], [id]')).toBeNull();
       // No second grid cell for A1.
       expect(document.querySelectorAll('[data-r="0"][data-c="0"]').length).toBe(0);
@@ -504,6 +513,94 @@ describe('grid in Chromium', () => {
       expect(document.querySelector<HTMLElement>('.xv-spill-back')!.getBoundingClientRect().left).toBeCloseTo(spillLeft - 100, 0);
       expect(hitCell(...centre(cellEl(0, 0).getBoundingClientRect()))).toBe(cellEl(0, 0));
       expect(document.elementFromPoint(...at(3))!.closest('.xv-spill-back')?.textContent).toBe(long);
+    });
+
+    /** The sides ('t', 'b', 'l', 'r', sorted) on which a cell draws the selection outline. */
+    const outlineSides = (el: HTMLElement): string =>
+      el.style.boxShadow
+        .split(/,\s*(?=inset)/)
+        .filter((part) => part.includes('--xv-selection-line'))
+        .map((part) => {
+          const [x, y] = part.replace(/var\([^)]*\)/, '').replace('inset', '').trim().split(/\s+/).map(parseFloat);
+          return x! > 0 ? 'l' : x! < 0 ? 'r' : y! > 0 ? 't' : 'b';
+        })
+        .sort()
+        .join('');
+    const part = (r: number, c: number): HTMLElement => document.querySelector<HTMLElement>(`.xv-cell[aria-hidden="true"][data-r="${r}"][data-c="${c}"]`)!;
+    const tint = (el: HTMLElement): string => getComputedStyle(el, '::after').backgroundColor;
+    const none = 'rgba(0, 0, 0, 0)';
+
+    for (const rightToLeft of [false, true]) {
+      it(`a merge cut by the freeze line is selected as one cell${rightToLeft ? ' (right to left)' : ''} (XLV-41)`, async () => {
+        const [start, end] = rightToLeft ? ['r', 'l'] : ['l', 'r'];
+        const rows = Array.from({ length: 6 }, (_, r) => Array.from({ length: 30 }, (_, c) => (r === 0 && c < 3 ? (c === 0 ? 'Merged A1:C1' : undefined) : `r${r}c${c}`)));
+        const sheet = { name: 'S', rows, merges: ['A1:C1'], view: { freeze: { cols: 1 }, rightToLeft } };
+        // The merge is the active cell: one outline around A1:C1, no tint.
+        mount({ source: { sheets: [sheet] } });
+        if (rightToLeft) host!.style.width = '400px';
+        for (let i = 0; i < 2; i++) await nextFrame();
+        const anchor = cellEl(0, 0);
+        expect(anchor.getAttribute('tabindex')).toBe('0');
+        expect(outlineSides(anchor)).toBe(['b', start, 't'].sort().join(''));
+        expect(outlineSides(part(0, 1))).toBe(['b', end, 't'].sort().join(''));
+        // The active outline on the anchor's ::after is not drawn at the freeze line: it reaches past it and is clipped.
+        const after = getComputedStyle(anchor, '::after');
+        expect(after.outlineStyle).toBe('solid');
+        expect(after[rightToLeft ? 'left' : 'right']).toBe('-4px');
+        expect(after[rightToLeft ? 'right' : 'left']).toBe('0px');
+        expect(tint(part(0, 1))).toBe(none);
+        expect(part(0, 1).getAttribute('role')).toBeNull();
+        expect(part(0, 1).hasAttribute('tabindex')).toBe(false);
+        root!.unmount();
+        host!.remove();
+        // A range A1:D2 with the active cell D2: both parts are tinted and carry the range's outline sides.
+        mount({ source: { sheets: [sheet] }, defaultSelection: { ranges: [{ start: { row: 0, col: 0 }, end: { row: 1, col: 3 } }], active: { row: 1, col: 3 } } });
+        if (rightToLeft) host!.style.width = '400px';
+        for (let i = 0; i < 2; i++) await nextFrame();
+        expect(tint(cellEl(0, 0))).not.toBe(none);
+        expect(tint(part(0, 1))).toBe(tint(cellEl(0, 0)));
+        expect(outlineSides(cellEl(0, 0))).toBe([start, 't'].sort().join(''));
+        expect(outlineSides(part(0, 1))).toBe('t');
+        expect(getComputedStyle(cellEl(0, 0), '::after')[rightToLeft ? 'left' : 'right']).toBe('0px');
+      });
+    }
+
+    it('a merge cut by a frozen row is selected as one cell (XLV-41)', async () => {
+      const rows = Array.from({ length: 60 }, (_, r) => (r === 0 ? ['Merged A1:A3', 'b1'] : r < 3 ? [undefined, `b${r + 1}`] : [`a${r + 1}`, `b${r + 1}`]));
+      mount({ source: { sheets: [{ name: 'S', rows, merges: ['A1:A3'], view: { freeze: { rows: 1 } } }] } });
+      await nextFrame();
+      const anchor = cellEl(0, 0);
+      expect(outlineSides(anchor)).toBe('lrt');
+      expect(outlineSides(part(1, 0))).toBe('blr');
+      expect(getComputedStyle(anchor, '::after').bottom).toBe('-4px');
+      expect(tint(part(1, 0))).toBe(none);
+      // Selecting B1 leaves the merge plain; selecting A1:B3 tints both of its parts.
+      anchor.focus();
+      key('ArrowRight');
+      await nextFrame();
+      expect(activeCell()).toBe(cellEl(0, 1));
+      expect(part(1, 0).style.boxShadow).not.toContain('--xv-selection-line');
+      key('ArrowLeft', { shiftKey: true });
+      await nextFrame();
+      expect(tint(part(1, 0))).not.toBe(none);
+      expect(tint(part(1, 0))).toBe(tint(anchor));
+    });
+
+    it('a merged, frozen header with an autofilter keeps one button per header column (XLV-41)', async () => {
+      const rows = [['Merged header A1:C1', undefined, undefined, 'D1'], ...Array.from({ length: 5 }, (_, r) => Array.from({ length: 30 }, (_, c) => `r${r + 2}c${c}`))];
+      mount({ source: { sheets: [{ name: 'S', rows, merges: ['A1:C1'], autoFilter: 'A1:D6', view: { freeze: { rows: 1, cols: 1 } } }] } });
+      await nextFrame();
+      const buttons = [...document.querySelectorAll<HTMLButtonElement>('.xv-filter')].sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+      expect(buttons).toHaveLength(4);
+      // Each at the right end of its column, where a header cell inside a merge has its button.
+      buttons.forEach((b, c) => expect(b.getBoundingClientRect().right).toBeCloseTo(headerEl(c).getBoundingClientRect().right, 0));
+      // Those of B1 and C1 are in the part past the freeze line: hidden from assistive technology, disabled and out of the tab order.
+      const inPart = [...part(0, 1).querySelectorAll<HTMLButtonElement>('.xv-filter')];
+      expect(inPart).toHaveLength(2);
+      for (const b of buttons) {
+        expect(b.disabled).toBe(true);
+        expect(b.tabIndex).toBe(-1);
+      }
     });
 
     it('spill crosses hidden columns (XLV-41)', async () => {

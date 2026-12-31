@@ -195,7 +195,7 @@ All colours in the render model are concrete `#RRGGBB` strings, resolved with `r
 - **Merges.**
   - The anchor carries `merge.rows`/`merge.cols` and the anchor's style and value.
   - Covered cells return `null`, even if the file stores values there (Excel hides them, engine §3.6).
-  - A merge that crosses a frozen boundary is cut at the boundary: the part with the anchor stays pinned and carries the content (and the `gridcell` with the full `aria-rowspan`/`aria-colspan`); each part past the line starts in the first scrolling row or column and shows the anchor's fill and outer borders, without content, as an `aria-hidden` element. The scrolling rows and columns keep their alignment with the headers `[to verify in Excel]`.
+  - A merge that crosses a frozen boundary is cut at the boundary: the part with the anchor stays pinned and carries the content (and the `gridcell` with the full `aria-rowspan`/`aria-colspan`); each part past the line starts in the first scrolling row or column and shows the anchor's fill and outer borders, without content, as an `aria-hidden` element. It does not repeat diagonal borders, and a gradient or pattern fill starts again in it. Selection treats the parts as one cell: each part is tinted when the anchor is selected and draws only its own sides of the merge's outline (the active outline is not drawn at the freeze line). Autofilter buttons of header cells in a part past the line are drawn in that part, as disabled buttons out of the tab order, so assistive technology does not see them. The scrolling rows and columns keep their alignment with the headers `[to verify in Excel]`.
   - Hidden rows inside a merge shrink it.
 - **Formula display.**
   - `=` is prefixed.
@@ -466,7 +466,7 @@ Decided by the plan: **DOM, not canvas**, for real accessibility. Canvas is eval
 - **Overflow and `####`** follow Excel's rules:
   - general- or left-aligned, unwrapped text spills into empty neighbours in the reading direction, passing over hidden columns; text in a merged cell never spills;
   - text in a frozen column spills on into the scrolling pane and scrolls under the frozen pane;
-  - text whose cell is left of the rendered window still spills into it: when a row's first scrolling column is empty, the grid looks back at most `SPILL_LOOKBACK` (64) cells, through hidden and frozen columns, to the first cell that isn't empty, and draws that cell's text, if it spills, as an `aria-hidden` element that the pointer passes through. Text that starts further left is cut at the window;
+  - text whose cell is left of the rendered window still spills into it: when a row's first scrolling column is empty, the grid looks back at most `SPILL_LOOKBACK` (64) cells, through hidden and frozen columns, to the first cell that isn't empty, and draws that cell's text, if it spills, as an `aria-hidden` element that the pointer passes through. Text that starts further left is cut at the window, and only general- or left-aligned text is drawn this way (centred or right-aligned text whose cell is left of the window is not);
   - centred text spills both ways;
   - numbers never spill; they show `####` when they don't fit, decided with the file font's metrics where a fallback font is drawn (ux.md §8.3, issue #16).
   - Both need measurement (§3.2) and are computed for the rendered window plus the spill reach.
