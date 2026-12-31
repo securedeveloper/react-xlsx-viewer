@@ -350,4 +350,169 @@ describe('grid in Chromium', () => {
     const target = document.elementFromPoint(at.clientX, at.clientY)!;
     expect(target.closest('[data-r]')?.getAttribute('data-c')).toBe('2');
   });
+
+  describe('merges, overflow and spill', () => {
+    const scrollerEl = (): HTMLElement => document.querySelector<HTMLElement>('.xv-scroll')!;
+    const scrollTo = async (pos: { top?: number; left?: number }): Promise<void> => {
+      const s = scrollerEl();
+      if (pos.top !== undefined) s.scrollTop = pos.top;
+      if (pos.left !== undefined) s.scrollLeft = pos.left;
+      s.dispatchEvent(new Event('scroll'));
+      for (let i = 0; i < 3; i++) await nextFrame();
+    };
+    const hitCell = (x: number, y: number): HTMLElement | null => document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-r]') ?? null;
+
+    it('a merge from a frozen row across the freeze line does not cover scrolled rows (XLV-41)', async () => {
+      const rows = Array.from({ length: 60 }, (_, r) => (r === 0 ? ['Title'] : r < 3 ? [undefined, `b${r + 1}`] : [`a${r + 1}`, `b${r + 1}`]));
+      mount({ source: { sheets: [{ name: 'S', rows, merges: ['A1:A3'], view: { freeze: { rows: 1 } } }] } });
+      await nextFrame();
+      await scrollTo({ top: 20 * 20 });
+      const a1 = document.querySelector<HTMLElement>('[data-r="0"][data-c="0"]')!.getBoundingClientRect();
+      const line = scrollerEl().getBoundingClientRect().top + 20 + 20; // below the column headers and the frozen row
+      const hit = hitCell(a1.left + a1.width / 2, line + 10)!;
+      expect(hit.getAttribute('role')).toBe('gridcell');
+      expect(Number(hit.dataset['r'])).toBeGreaterThanOrEqual(20);
+      expect(hit.dataset['c']).toBe('0');
+    });
+
+    const cellEl = (r: number, c: number): HTMLElement => document.querySelector<HTMLElement>(`[role="gridcell"][data-r="${r}"][data-c="${c}"]`)!;
+    const headerEl = (c: number): HTMLElement => document.querySelector<HTMLElement>(`[role="columnheader"][aria-colindex="${c + 2}"]`)!;
+    const centre = (b: DOMRect): [number, number] => [b.left + b.width / 2, b.top + b.height / 2];
+    /** The spill drawn for text left of the window ignores the pointer (a click selects the cell under it); let it be hit-tested here. */
+    const hitTestSpill = (): void => {
+      for (const el of document.querySelectorAll<HTMLElement>('.xv-spill-back')) el.style.pointerEvents = 'auto';
+    };
+    const long = 'This sentence is long enough to spill across a good number of empty neighbouring cells to its right';
+
+    it('a merge from a frozen column across the freeze line keeps its row aligned (XLV-41)', async () => {
+      const thin = { style: 'thin' as const, color: 'FF0000' };
+      const title = { fill: 'FFFF00', border: { top: thin, bottom: thin, left: thin, right: thin } };
+      const cols = 31; // A..AE
+      const rows = [
+        [{ value: 'Title', style: title }, { value: null, style: title }, { value: null, style: title }, ...Array.from({ length: cols - 3 }, (_, c) => `x${c + 3}`)],
+        ...Array.from({ length: 10 }, (_, r) => Array.from({ length: cols }, (_, c) => `r${r + 2}c${c}`)),
+      ];
+      mount({ source: { sheets: [{ name: 'S', rows, merges: ['A1:C1'], view: { freeze: { cols: 1 } } }] } });
+      await nextFrame();
+      const aligned = (): number => {
+        let checked = 0;
+        for (const el of document.querySelectorAll<HTMLElement>('[role="gridcell"][data-r="0"]')) {
+          const c = Number(el.dataset['c']);
+          if (c < 3) continue;
+          expect(Math.abs(el.getBoundingClientRect().left - headerEl(c).getBoundingClientRect().left)).toBeLessThanOrEqual(1);
+          expect(Math.abs(el.getBoundingClientRect().left - cellEl(1, c).getBoundingClientRect().left)).toBeLessThanOrEqual(1);
+          checked++;
+        }
+        return checked;
+      };
+      expect(aligned()).toBeGreaterThan(5);
+      // The frozen part ends at the freeze line (the right edge of column A).
+      const freezeLine = headerEl(0).getBoundingClientRect().right;
+      expect(Math.abs(cellEl(0, 0).getBoundingClientRect().right - freezeLine)).toBeLessThanOrEqual(1);
+      // B1:C1 show the merge's fill and its top border, and scroll.
+      const b = headerEl(1).getBoundingClientRect();
+      const cont = document.elementFromPoint(b.left + b.width / 2, cellEl(1, 1).getBoundingClientRect().top - 10)!.closest<HTMLElement>('.xv-cell')!;
+      expect(cont.getAttribute('aria-hidden')).toBe('true');
+      expect(cont.getAttribute('role')).toBeNull();
+      expect(getComputedStyle(cont).backgroundColor).toBe('rgb(255, 255, 0)');
+      expect(getComputedStyle(cont.querySelector('.xv-edges')!).borderTopWidth).toBe('1px');
+      const contLeft = cont.getBoundingClientRect().left;
+      await scrollTo({ left: 30 });
+      expect(cont.getBoundingClientRect().left).toBeCloseTo(contLeft - 30, 0);
+      expect(cellEl(0, 0).getBoundingClientRect().right).toBeCloseTo(freezeLine, 0);
+      // Scrolled to AE: still aligned, and AE is there.
+      const width = headerEl(2).getBoundingClientRect().left - headerEl(1).getBoundingClientRect().left;
+      await scrollTo({ left: 25 * width });
+      expect(cellEl(0, 30)).toBeTruthy();
+      expect(aligned()).toBeGreaterThan(5);
+      expect(Math.abs(cellEl(0, 30).getBoundingClientRect().left - headerEl(30).getBoundingClientRect().left)).toBeLessThanOrEqual(1);
+    });
+
+    for (const rightToLeft of [false, true]) {
+      it(`the active cell keeps overflow text visible${rightToLeft ? ' (right to left)' : ''} (XLV-41)`, async () => {
+        mount({
+          source: { sheets: [{ name: 'S', rows: [['Text that spills over B1 to D1', undefined, undefined, undefined, 'E1']], view: { rightToLeft } }] },
+          defaultSelection: { ranges: [{ start: { row: 0, col: 1 }, end: { row: 0, col: 1 } }], active: { row: 0, col: 1 } },
+        });
+        host!.style.width = '400px'; // inside the test frame, so a right-to-left A1 can be hit-tested
+        for (let i = 0; i < 2; i++) await nextFrame();
+        const b1 = cellEl(0, 1);
+        expect(b1.getAttribute('tabindex')).toBe('0');
+        const text = cellEl(0, 0).querySelector<HTMLElement>('.xv-text')!.getBoundingClientRect();
+        const box = b1.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.left + box.width / 2, text.top + text.height / 2)!;
+        expect(hit.closest('.xv-text')).toBe(cellEl(0, 0).querySelector('.xv-text'));
+        // The active outline is still drawn.
+        const after = getComputedStyle(b1, '::after');
+        expect(after.outlineStyle).toBe('solid');
+        expect(after.outlineWidth).toBe('2px');
+      });
+    }
+
+    it('a scrolled active cell stays under the frozen pane (XLV-41)', async () => {
+      const rows = Array.from({ length: 10 }, (_, r) => Array.from({ length: 30 }, (_, c) => `r${r}c${c}`));
+      mount({
+        source: { sheets: [{ name: 'S', rows, view: { freeze: { cols: 1 } } }] },
+        defaultSelection: { ranges: [{ start: { row: 1, col: 2 }, end: { row: 1, col: 2 } }], active: { row: 1, col: 2 } },
+      });
+      await nextFrame();
+      const shift = headerEl(2).getBoundingClientRect().left - headerEl(0).getBoundingClientRect().left;
+      await scrollTo({ left: shift }); // C now lies exactly under A
+      expect(Math.abs(cellEl(1, 2).getBoundingClientRect().left - cellEl(1, 0).getBoundingClientRect().left)).toBeLessThanOrEqual(1);
+      const hit = hitCell(...centre(cellEl(1, 0).getBoundingClientRect()))!;
+      expect(hit).toBe(cellEl(1, 0));
+    });
+
+    it('text spills from a cell left of the rendered window (XLV-41)', async () => {
+      const rows = [[long], ...Array.from({ length: 5 }, () => Array.from({ length: 30 }, (_, c) => (c > 13 ? c : undefined)))];
+      // The active cell is always rendered, so it is not A1 here.
+      mount({ source: { sheets: [{ name: 'S', rows }] }, defaultSelection: { ranges: [{ start: { row: 2, col: 9 }, end: { row: 2, col: 9 } }], active: { row: 2, col: 9 } } });
+      await nextFrame();
+      const width = headerEl(1).getBoundingClientRect().left - headerEl(0).getBoundingClientRect().left;
+      // The window starts 3 columns (the overscan) left of the first visible column: with I first, it starts at F, 5 columns right of A.
+      await scrollTo({ left: 8 * width + 5 });
+      expect(document.querySelector('[role="gridcell"][data-r="0"][data-c="4"]')).toBeNull();
+      expect(document.querySelector('[role="gridcell"][data-r="0"][data-c="5"]')).not.toBeNull();
+      const first = document.querySelector<HTMLElement>('[role="gridcell"][data-r="0"][data-c="8"]')!.getBoundingClientRect();
+      hitTestSpill();
+      const hit = document.elementFromPoint(first.left + 10, first.top + first.height / 2)!;
+      const spill = hit.closest<HTMLElement>('.xv-spill-back')!;
+      expect(spill).not.toBeNull();
+      expect(spill.getAttribute('aria-hidden')).toBe('true');
+      expect(spill.textContent).toBe(long);
+      expect(spill.querySelector('[role], [id]')).toBeNull();
+      // No second grid cell for A1.
+      expect(document.querySelectorAll('[data-r="0"][data-c="0"]').length).toBe(0);
+      expect(document.querySelectorAll('[id$="-0-0"]').length).toBe(0);
+    });
+
+    it('text in the last frozen column spills into the scrolling pane (XLV-41)', async () => {
+      const rows = [[long], ...Array.from({ length: 5 }, () => Array.from({ length: 30 }, (_, c) => (c > 13 ? c : undefined)))];
+      mount({ source: { sheets: [{ name: 'S', rows, view: { freeze: { cols: 1 } } }] } });
+      await nextFrame();
+      hitTestSpill();
+      // At scroll 0: visible right of the freeze line, in B1.
+      const at = (c: number): [number, number] => {
+        const h = headerEl(c).getBoundingClientRect();
+        return [h.left + 10, cellEl(1, 0).getBoundingClientRect().top - 10];
+      };
+      expect(document.elementFromPoint(...at(1))!.closest('.xv-spill-back')?.textContent).toBe(long);
+      // Scrolled: the spill scrolls under the frozen pane; A1 stays on top, the text goes on right of the line.
+      const spillLeft = document.querySelector<HTMLElement>('.xv-spill-back')!.getBoundingClientRect().left;
+      await scrollTo({ left: 100 });
+      hitTestSpill();
+      expect(document.querySelector<HTMLElement>('.xv-spill-back')!.getBoundingClientRect().left).toBeCloseTo(spillLeft - 100, 0);
+      expect(hitCell(...centre(cellEl(0, 0).getBoundingClientRect()))).toBe(cellEl(0, 0));
+      expect(document.elementFromPoint(...at(3))!.closest('.xv-spill-back')?.textContent).toBe(long);
+    });
+
+    it('spill crosses hidden columns (XLV-41)', async () => {
+      mount({ source: { sheets: [{ name: 'S', rows: [['Text that spills across the hidden column B', undefined, undefined, undefined, undefined, undefined, 'G1']], colProps: [undefined, { hidden: true }] }] } });
+      await nextFrame();
+      const c1 = cellEl(0, 2).getBoundingClientRect();
+      const text = cellEl(0, 0).querySelector<HTMLElement>('.xv-text')!.getBoundingClientRect();
+      const hit = document.elementFromPoint(c1.left + c1.width / 2, text.top + text.height / 2)!;
+      expect(hit.closest('.xv-text')).toBe(cellEl(0, 0).querySelector('.xv-text'));
+    });
+  });
 });

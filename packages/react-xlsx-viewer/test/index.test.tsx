@@ -9,7 +9,7 @@ import pkg from '../package.json';
 import { DEFAULT_FONT_MAP, DEFAULT_LABELS, XlsxViewer, useWorkbook, version, type XlsxViewerHandle } from '../src/index';
 import { numberMetrics } from '../src/fonts';
 import { fileFontWidth } from '../src/measure';
-import { patternCss } from '../src/grid';
+import { patternCss, SPILL_LOOKBACK, spillProbe } from '../src/grid';
 
 const book = (): Workbook<CellInput> => ({
   sheets: [
@@ -279,5 +279,38 @@ describe('autofilter buttons (issue #19)', () => {
     unmount();
     render(<XlsxViewer source={filtered('$A$1:$C$2')} locale="en-US" labels={{ filterButton: 'Filtre' }} />);
     expect(screen.getAllByRole('button', { name: 'Filtre' })).toHaveLength(2);
+  });
+});
+
+describe('spill from text left of the window', () => {
+  it('the spill look-back is bounded (XLV-41)', async () => {
+    // Text in A1, then 16,384 columns: row 1 is empty from B to XFD (row 2 ends at XFD, which sets the extent).
+    const last = 16_383;
+    const row2: CellInput[] = [];
+    row2[last] = 'end';
+    // The active cell is always rendered: put it at XFD2, so A1 is not.
+    const at = { row: 1, col: last };
+    render(<XlsxViewer source={{ sheets: [{ name: 'Wide', rows: [['A long text in A1 that would spill to the right'], row2] }] }} locale="en-US" defaultSelection={{ ranges: [{ start: at, end: at }], active: at }} />);
+    const looked = new Map<number, number>();
+    spillProbe.read = (row) => looked.set(row, (looked.get(row) ?? 0) + 1);
+    try {
+      const scroller = document.querySelector<HTMLElement>('.xv-scroll')!;
+      // Scrolled to XFD.
+      scroller.scrollLeft = 16_383 * 64;
+      await act(async () => {
+        fireEvent.scroll(scroller);
+        await new Promise((r) => setTimeout(r, 50));
+      });
+      expect(document.querySelector(`[data-r="1"][data-c="${last}"]`)).not.toBeNull();
+      expect(document.querySelector('[data-r="0"][data-c="0"]')).toBeNull();
+      expect(SPILL_LOOKBACK).toBe(64);
+      // Row 1 was looked back through, and no row read more than SPILL_LOOKBACK cells.
+      expect(looked.get(0)).toBe(SPILL_LOOKBACK);
+      expect(Math.max(...looked.values())).toBeLessThanOrEqual(SPILL_LOOKBACK);
+      // A1 is further left than that: its text is cut at the window, not drawn there.
+      expect(document.querySelector('.xv-spill-back')).toBeNull();
+    } finally {
+      spillProbe.read = undefined;
+    }
   });
 });

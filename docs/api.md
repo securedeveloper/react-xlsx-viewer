@@ -195,7 +195,7 @@ All colours in the render model are concrete `#RRGGBB` strings, resolved with `r
 - **Merges.**
   - The anchor carries `merge.rows`/`merge.cols` and the anchor's style and value.
   - Covered cells return `null`, even if the file stores values there (Excel hides them, engine §3.6).
-  - A merge that crosses a frozen boundary is drawn whole from its anchor: an anchor in the frozen rows or columns stays pinned, and the rest of the merge covers the scrolling cells under it (measured in Chromium). Excel is expected to clip it at the boundary `[to verify in Excel]`; if it does, the viewer should clip too.
+  - A merge that crosses a frozen boundary is cut at the boundary: the part with the anchor stays pinned and carries the content (and the `gridcell` with the full `aria-rowspan`/`aria-colspan`); each part past the line starts in the first scrolling row or column and shows the anchor's fill and outer borders, without content, as an `aria-hidden` element. The scrolling rows and columns keep their alignment with the headers `[to verify in Excel]`.
   - Hidden rows inside a merge shrink it.
 - **Formula display.**
   - `=` is prefixed.
@@ -450,7 +450,7 @@ Decided by the plan: **DOM, not canvas**, for real accessibility. Canvas is eval
 ### 7.2 Virtualisation
 
 - **Window.** The visible window comes from the scroll offsets via `rowAt`/`colAt`, plus an overscan of 6 rows and 3 columns (`OVERSCAN`; with it the harness drops no frames, §9.1). It is recomputed on scroll in a `requestAnimationFrame`.
-- **Always rendered.** Frozen rows and columns, merge anchors whose area intersects the window, and the active cell are always rendered.
+- **Always rendered.** Frozen rows and columns, merge anchors whose area intersects the window (for a merge past a freeze line, the first row or column of its part past the line), and the active cell are always rendered.
 - **Element reuse.** Row and cell elements are keyed by sheet position. React reconciles a scroll step as a shift, and style objects are reused (the render-model cache returns the same `RenderStyle`, and a second `WeakMap<RenderStyle, CSSProperties>` returns the same style object).
 - **Browser element-size cap.** Browsers cap element sizes. Chromium clamps an element's height, and a scroll container's `scrollHeight`, at 33,554,428 px (measured in Chromium 150; a taller element reports that height) `[to verify in Firefox and Safari]`. A full 1,048,576-row sheet at 20 px is 20,971,520 px, under Chromium's cap at 100 % zoom but over it from 160 %. Phase 1 therefore renders the **used range plus a margin** (§12 Q4). If a later phase needs the full grid, it adds scaled scrolling.
 
@@ -464,10 +464,13 @@ Decided by the plan: **DOM, not canvas**, for real accessibility. Canvas is eval
   - Gradient fills use `linear-gradient`/`radial-gradient`.
   - Diagonal borders use an inline `<svg>` element, not a data URL.
 - **Overflow and `####`** follow Excel's rules:
-  - general- or left-aligned, unwrapped text spills into empty neighbours in the reading direction;
+  - general- or left-aligned, unwrapped text spills into empty neighbours in the reading direction, passing over hidden columns; text in a merged cell never spills;
+  - text in a frozen column spills on into the scrolling pane and scrolls under the frozen pane;
+  - text whose cell is left of the rendered window still spills into it: when a row's first scrolling column is empty, the grid looks back at most `SPILL_LOOKBACK` (64) cells, through hidden and frozen columns, to the first cell that isn't empty, and draws that cell's text, if it spills, as an `aria-hidden` element that the pointer passes through. Text that starts further left is cut at the window;
   - centred text spills both ways;
   - numbers never spill; they show `####` when they don't fit, decided with the file font's metrics where a fallback font is drawn (ux.md §8.3, issue #16).
   - Both need measurement (§3.2) and are computed for the rendered window plus the spill reach.
+  - The active cell's outline is drawn above spilling text and below the sticky frozen panes.
 - **Rotation, vertical text, indent, shrink-to-fit, `fill` and `distributed` alignment** are covered in the table in §8.
 
 ### 7.4 Zoom

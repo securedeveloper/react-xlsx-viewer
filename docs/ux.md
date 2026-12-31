@@ -46,11 +46,12 @@ The viewer follows familiar spreadsheet conventions: a grid with lettered column
 
 - **Headers.** Column letters across the top, row numbers down the side, both sticky. The headers of selected rows and columns are highlighted.
 - **Hidden rows and columns** aren't drawn. A thin double line between neighbouring headers (between 4 and 7, say) marks the gap, with a tooltip "Rows 5–6 hidden". Navigation skips them.
-- **Frozen panes.** A slightly heavier divider line separates the frozen part from the scrolling part, as spreadsheet programs do.
+- **Frozen panes.** A slightly heavier divider line separates the frozen part from the scrolling part, as spreadsheet programs do. A merged cell that crosses the divider is cut there: the frozen part shows the content, the part past the line shows the merge's fill and borders and scrolls with the cells around it, so the row or column stays aligned with its headers.
+- **Text overflow.** General- or left-aligned text that isn't wrapped or shrunk spills over empty cells in the reading direction, as in spreadsheet programs. It passes over hidden columns. Text in a frozen column spills on into the scrolling part and scrolls under the frozen pane. Text whose own cell has scrolled out of the window still shows where it spills, when the cell is at most 64 columns (hidden and frozen ones included) to the left of the first rendered column; text that starts further left is cut at the window. Text in a merged cell never spills, as in Excel.
 - **Grid lines** follow the file's setting. They are drawn in a light neutral colour and hidden under filled cells, as on paper.
 - **Selection.**
   - A 2 px outline in the accent colour around the selection, with a translucent tint over the range.
-  - The active cell has no tint, so its content stays readable.
+  - The active cell has no tint, so its content stays readable. Its outline is drawn above text spilling over it from a neighbour, so that text stays visible, and below the frozen panes, so a scrolled active cell passes under them.
   - Multiple ranges (Ctrl/Cmd+click) each get an outline.
   - In forced-colours mode (Windows High Contrast), the outline uses the system `Highlight` colour.
 - **Autofilter buttons** (issue #19). A sheet with an autofilter range shows a dropdown button at the bottom-right of each visible header cell of the range (its first row), as Excel does, including header cells inside a merge. They are read-only: disabled buttons named "Filter (not available in this viewer)" (`labels.filterButton`), out of the tab order, and a click on one selects its cell. Filtering itself belongs to the phase 2 sort/filter views; filter criteria from the file aren't modelled by javascript-excel, so a button can't show whether a filter is active.
