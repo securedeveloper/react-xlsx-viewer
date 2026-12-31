@@ -151,9 +151,9 @@ The status bar is a `role="status"` region. Its updates are throttled, so arrowi
 
 When the active cell has a hyperlink, a small chip appears just below it (above it, near the bottom edge). It shows:
 
-- **for an external link:** the **real target**. The full URL is shown, with the host in bold, followed by an "Open" button. The link opens in a new tab with `rel="noopener noreferrer"`. A cell whose display text is `bank.example` but whose target is elsewhere therefore shows the real host before anyone clicks;
-- **for an internal link:** "Go to Summary!B4". It switches sheet and selects the cell;
-- **for a disallowed link:** "Link not opened: unsupported address (scheme)", with no button.
+- **for an external link:** the **real target**. The full URL is shown, with the host in bold, followed by an "Open" control. The link opens in a new tab with `rel="noopener noreferrer"`. A cell whose display text is `bank.example` but whose target is elsewhere therefore shows the real host before anyone clicks. "Open" is a link (a middle click opens it the same way as a click); when the app passes `onHyperlink` it is a button with no address, so every way of opening it (click, Ctrl/Cmd+click, middle click; there is no context menu or drag to open it from) goes through `onHyperlink`;
+- **for an internal link:** "Go to Summary, B4". It switches sheet and selects the cell there; the sheet it came from keeps its own selection. The cell's hover text names the same target, unless the file gives the link its own tooltip;
+- **for a disallowed link:** "Link not opened: unsupported address", with no button. A link to a sheet that is missing, or that the viewer doesn't show (`veryHidden`, or `hidden` without `showHiddenSheets`), is disallowed the same way: the chip, the cell's description and its hover text don't name that sheet, and nothing opens, is called or is announced.
 
 The chip is reachable with Tab from the grid (it comes right after the grid in tab order while shown). Alt+Enter on the cell opens the link. Escape closes the chip. The app's `onHyperlink` can veto any opening.
 

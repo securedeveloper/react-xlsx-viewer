@@ -194,6 +194,220 @@ describe('<XlsxViewer> grid', () => {
   });
 });
 
+describe('links', () => {
+  const at = (row: number, col: number) => ({ ranges: [{ start: { row, col }, end: { row, col } }], active: { row, col } });
+  const addressBox = (): string => (screen.getByLabelText('Cell address') as HTMLInputElement).value;
+  const status = (): string => document.querySelector('[role="status"]')!.textContent ?? '';
+  const tab = (name: string): HTMLElement => within(screen.getByRole('tablist')).getByRole('tab', { name });
+  const twoSheets = (): Workbook<CellInput> => ({
+    sheets: [
+      { name: 'One', rows: [[{ value: 'go', hyperlink: { location: "'Two'!C5" } }, 'b'], ['x', 'y']] },
+      { name: 'Two', rows: [['two']] },
+    ],
+  });
+
+  it('XLV-40: an internal link to another sheet selects its target there', () => {
+    for (const how of ['Alt+Enter', 'chip'] as const) {
+      const onSelectionChange = vi.fn();
+      const { unmount } = render(<XlsxViewer source={twoSheets()} onSelectionChange={onSelectionChange} />);
+      expect(addressBox()).toBe('A1');
+      if (how === 'Alt+Enter') fireEvent.keyDown(active(), { key: 'Enter', altKey: true });
+      else fireEvent.click(screen.getByRole('button', { name: DEFAULT_LABELS.linkGoTo('Two, C5') }));
+      expect(screen.getByRole('grid', { name: 'Sheet: Two' })).toBeTruthy();
+      expect(addressBox()).toBe('C5');
+      expect(active()).toBe(cell(4, 2));
+      expect(onSelectionChange).toHaveBeenLastCalledWith(at(4, 2));
+      fireEvent.click(tab('One'));
+      expect(screen.getByRole('grid', { name: 'Sheet: One' })).toBeTruthy();
+      expect(addressBox()).toBe('A1');
+      expect(active()).toBe(cell(0, 0));
+      unmount();
+    }
+  });
+
+  it('XLV-40: scrollTo another sheet selects its target there', () => {
+    const ref = createRef<XlsxViewerHandle>();
+    const { unmount } = render(<XlsxViewer ref={ref} source={twoSheets()} />);
+    fireEvent.keyDown(active(), { key: 'ArrowDown' });
+    expect(addressBox()).toBe('A2');
+    act(() => ref.current!.scrollTo("'Two'!D7"));
+    expect(screen.getByRole('grid', { name: 'Sheet: Two' })).toBeTruthy();
+    expect(addressBox()).toBe('D7');
+    expect(active()).toBe(cell(6, 3));
+    fireEvent.click(tab('One'));
+    expect(addressBox()).toBe('A2');
+    unmount();
+
+    // { select: false }: Two keeps its own selection, One its own.
+    render(<XlsxViewer ref={ref} source={twoSheets()} />);
+    fireEvent.click(tab('Two'));
+    fireEvent.keyDown(active(), { key: 'ArrowRight' });
+    expect(addressBox()).toBe('B1');
+    fireEvent.click(tab('One'));
+    fireEvent.keyDown(active(), { key: 'ArrowDown' });
+    expect(addressBox()).toBe('A2');
+    act(() => ref.current!.scrollTo("'Two'!D7", { select: false }));
+    expect(screen.getByRole('grid', { name: 'Sheet: Two' })).toBeTruthy();
+    expect(addressBox()).toBe('B1');
+    fireEvent.click(tab('One'));
+    expect(addressBox()).toBe('A2');
+  });
+
+  it('XLV-40: a link to a sheet that is not shown is blocked and never names it', () => {
+    const wb = (): Workbook<CellInput> => ({
+      sheets: [
+        {
+          name: 'One',
+          rows: [
+            [
+              { value: 'h', hyperlink: { location: "'Hidden sheet'!C5" } },
+              { value: 'v', hyperlink: { location: "'Very hidden'!C5" } },
+              { value: 'n', hyperlink: { location: 'Target' } },
+            ],
+          ],
+        },
+        { name: 'Two', rows: [['two']] },
+        { name: 'Hidden sheet', rows: [['h']], state: 'hidden' },
+        { name: 'Very hidden', rows: [['v']], state: 'veryHidden' },
+      ],
+      definedNames: [{ name: 'Target', ref: "'Hidden sheet'!$C$5" }],
+    });
+    const hiddenOf = (col: number): [string, number] => (col === 1 ? ['Very hidden', 3] : ['Hidden sheet', 2]);
+    const ref = createRef<XlsxViewerHandle>();
+    const onHyperlink = vi.fn();
+    const onSheetChange = vi.fn();
+    const { unmount } = render(<XlsxViewer ref={ref} source={wb()} onHyperlink={onHyperlink} onSheetChange={onSheetChange} />);
+    for (const col of [0, 1, 2]) {
+      const [name, index] = hiddenOf(col);
+      if (col > 0) fireEvent.keyDown(active(), { key: 'ArrowRight' });
+      expect(active()).toBe(cell(0, col));
+      const chip = document.querySelector<HTMLElement>('.xv-link-chip')!;
+      const desc = document.getElementById(active().getAttribute('aria-describedby')!)!.textContent!;
+      const title = active().getAttribute('title') ?? '';
+      expect(chip.textContent).toBe(DEFAULT_LABELS.linkBlocked);
+      expect(desc).toBe(DEFAULT_LABELS.linkBlocked);
+      for (const text of [chip.textContent!, desc, title]) {
+        expect(text).not.toContain(name);
+        expect(text).not.toContain(String(index));
+      }
+      fireEvent.keyDown(active(), { key: 'Enter', altKey: true });
+      fireEvent.click(within(chip).getByRole('button'));
+      expect(screen.getByRole('grid', { name: 'Sheet: One' })).toBeTruthy();
+      expect(active()).toBe(cell(0, col));
+      expect(status()).toBe('');
+    }
+    act(() => ref.current!.scrollTo("'Hidden sheet'!C5"));
+    act(() => ref.current!.scrollTo("'Very hidden'!C5"));
+    act(() => ref.current!.scrollTo('Hidden sheet!A1'));
+    expect(screen.getByRole('grid', { name: 'Sheet: One' })).toBeTruthy();
+    expect(active()).toBe(cell(0, 2));
+    expect(status()).toBe('');
+    expect(onHyperlink).not.toHaveBeenCalled();
+    expect(onSheetChange).not.toHaveBeenCalled();
+    unmount();
+
+    // showHiddenSheets: a 'hidden' target opens like any other (directly or through a name); 'veryHidden' stays blocked.
+    for (const col of [0, 2]) {
+      const shown = render(<XlsxViewer source={wb()} showHiddenSheets defaultSelection={at(0, col)} onHyperlink={onHyperlink} onSheetChange={onSheetChange} />);
+      expect(screen.getByRole('button', { name: DEFAULT_LABELS.linkGoTo('Hidden sheet, C5') })).toBeTruthy();
+      fireEvent.keyDown(active(), { key: 'Enter', altKey: true });
+      expect(screen.getByRole('grid', { name: 'Sheet: Hidden sheet' })).toBeTruthy();
+      expect(addressBox()).toBe('C5');
+      expect(onHyperlink).toHaveBeenLastCalledWith({ kind: 'internal', sheet: 2, ref: 'C5' });
+      expect(onSheetChange).toHaveBeenLastCalledWith(2);
+      shown.unmount();
+    }
+    onHyperlink.mockClear();
+    onSheetChange.mockClear();
+    render(<XlsxViewer ref={ref} source={wb()} showHiddenSheets defaultSelection={at(0, 1)} onHyperlink={onHyperlink} onSheetChange={onSheetChange} />);
+    expect(document.querySelector('.xv-link-chip')!.textContent).toBe(DEFAULT_LABELS.linkBlocked);
+    fireEvent.keyDown(active(), { key: 'Enter', altKey: true });
+    act(() => ref.current!.scrollTo("'Very hidden'!C5"));
+    expect(screen.getByRole('grid', { name: 'Sheet: One' })).toBeTruthy();
+    expect(onHyperlink).not.toHaveBeenCalled();
+    expect(onSheetChange).not.toHaveBeenCalled();
+  });
+
+  it('XLV-40: onSheetChange reports changes, not the load', async () => {
+    const onSheetChange = vi.fn();
+    const onSelectionChange = vi.fn();
+    const onZoomChange = vi.fn();
+    const cbs = { onSheetChange, onSelectionChange, onZoomChange };
+    const bytes = await toUint8Array({ sheets: [{ name: 'A', rows: [['a']] }, { name: 'B', rows: [['b']] }], activeSheet: 1 });
+    const { rerender } = render(<XlsxViewer source={bytes} {...cbs} />);
+    await waitFor(() => expect(screen.getByRole('grid', { name: 'Sheet: B' })).toBeTruthy());
+    rerender(<XlsxViewer source={twoSheets()} {...cbs} />);
+    expect(screen.getByRole('grid', { name: 'Sheet: One' })).toBeTruthy();
+    rerender(<XlsxViewer source={{ ...twoSheets(), activeSheet: 1 }} {...cbs} />);
+    expect(screen.getByRole('grid', { name: 'Sheet: Two' })).toBeTruthy();
+    expect(onSheetChange).not.toHaveBeenCalled();
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect(onZoomChange).not.toHaveBeenCalled();
+
+    fireEvent.click(tab('One'));
+    expect(onSheetChange.mock.calls).toEqual([[0]]);
+    fireEvent.keyDown(active(), { key: 'PageDown', ctrlKey: true });
+    expect(onSheetChange.mock.calls).toEqual([[0], [1]]);
+    fireEvent.click(tab('One'));
+    fireEvent.keyDown(active(), { key: 'Enter', altKey: true });
+    expect(screen.getByRole('grid', { name: 'Sheet: Two' })).toBeTruthy();
+    expect(onSheetChange.mock.calls).toEqual([[0], [1], [0], [1]]);
+  });
+
+  it('XLV-40: every way to open an external link asks onHyperlink', () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const auxclick = (el: Element): boolean => el.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
+    const wb = (): Workbook<CellInput> => ({ sheets: [{ name: 'S', rows: [[{ value: 'site', hyperlink: 'https://example.com/x' }]] }] });
+    try {
+      const onHyperlink = vi.fn(() => false);
+      const { unmount } = render(<XlsxViewer source={wb()} onHyperlink={onHyperlink} />);
+      const chip = document.querySelector<HTMLElement>('.xv-link-chip')!;
+      const control = within(chip).getByRole('button', { name: DEFAULT_LABELS.linkOpen });
+      fireEvent.click(control);
+      fireEvent.click(control, { ctrlKey: true });
+      fireEvent.click(control, { metaKey: true });
+      act(() => void auxclick(control));
+      expect(open).not.toHaveBeenCalled();
+      expect(onHyperlink).toHaveBeenCalledTimes(3);
+      expect(onHyperlink).toHaveBeenLastCalledWith({ kind: 'external', href: 'https://example.com/x' });
+      expect(chip.querySelector('[href]')).toBeNull();
+      // Allowed by onHyperlink: the same control opens it.
+      onHyperlink.mockReturnValue(undefined as unknown as false);
+      fireEvent.click(control);
+      expect(open).toHaveBeenCalledWith('https://example.com/x', '_blank', 'noopener,noreferrer');
+      unmount();
+
+      // Without onHyperlink the chip keeps its link, and a middle click goes through the same open.
+      open.mockClear();
+      render(<XlsxViewer source={wb()} />);
+      const a = screen.getByRole('link', { name: DEFAULT_LABELS.linkOpen });
+      let notPrevented = true;
+      act(() => {
+        notPrevented = auxclick(a);
+      });
+      expect(notPrevented).toBe(false);
+      expect(open).toHaveBeenCalledTimes(1);
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it('XLV-40: an internal link cell\'s hover text names its sheet', () => {
+    const wb = (tooltip?: string): Workbook<CellInput> => ({
+      sheets: [
+        { name: 'First', rows: [[{ value: 'go', hyperlink: tooltip ? { location: "'Second sheet'!A1", tooltip } : { location: "'Second sheet'!A1" } }]] },
+        { name: 'Second sheet', rows: [['s']] },
+      ],
+    });
+    const { unmount } = render(<XlsxViewer source={wb()} />);
+    expect(cell(0, 0).getAttribute('title')).toBe('Second sheet, A1');
+    expect(screen.getByRole('button', { name: DEFAULT_LABELS.linkGoTo('Second sheet, A1') })).toBeTruthy();
+    unmount();
+    render(<XlsxViewer source={wb('See the totals')} />);
+    expect(cell(0, 0).getAttribute('title')).toBe('See the totals');
+  });
+});
+
 describe('pattern fills', () => {
   it('each of the 17 non-solid patterns has its own CSS', () => {
     const patterns = ['mediumGray', 'darkGray', 'lightGray', 'darkHorizontal', 'darkVertical', 'darkDown', 'darkUp', 'darkGrid', 'darkTrellis', 'lightHorizontal', 'lightVertical', 'lightDown', 'lightUp', 'lightGrid', 'lightTrellis', 'gray125', 'gray0625'];

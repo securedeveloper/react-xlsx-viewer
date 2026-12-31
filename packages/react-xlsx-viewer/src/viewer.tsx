@@ -100,7 +100,8 @@ export interface XlsxViewerHandle {
 // ---------------------------------------------------------------------------
 // Controlled-or-uncontrolled state
 
-function useControllable<T>(value: T | undefined, initial: () => T, onChange: ((v: T) => void) | undefined): [T, (v: T) => void] {
+/** The value, a setter that reports the change, and a quiet setter for the inner state only (a load's reset). */
+function useControllable<T>(value: T | undefined, initial: () => T, onChange: ((v: T) => void) | undefined): [T, (v: T) => void, (v: T) => void] {
   const [inner, setInner] = useState(initial);
   const current = value === undefined ? inner : value;
   const set = useCallback(
@@ -110,7 +111,7 @@ function useControllable<T>(value: T | undefined, initial: () => T, onChange: ((
     },
     [value, onChange],
   );
-  return [current, set];
+  return [current, set, setInner];
 }
 
 const browserLocale = (): string => (typeof navigator !== 'undefined' && navigator.language) || 'en-US';
@@ -144,6 +145,11 @@ function enteredValue(model: CellInput, locale: string): string {
   if (typeof v === 'object' && 'error' in v) return v.error;
   if (typeof v === 'object' && 'richText' in v) return v.richText.map((r) => r.text).join('');
   return String(v);
+}
+
+/** A link to a sheet the viewer doesn't show reads as a link to no sheet: blocked, its sheet never named. */
+function shownLink<L extends RenderHyperlink | undefined>(link: L, sheets: readonly number[]): L {
+  return link?.kind === 'internal' && link.sheet !== null && !sheets.includes(link.sheet) ? { ...link, sheet: null } : link;
 }
 
 /** An internal link's target as people read it: "Second sheet, A1" (the sheet's name, then the cell or name). */
@@ -215,14 +221,19 @@ export const XlsxViewer: ForwardRefExoticComponent<XlsxViewerProps & RefAttribut
       const want = props.defaultSheet ?? wb?.activeSheet ?? 0;
       return sheets.includes(want) ? want : (sheets[0] ?? 0);
     };
-    const [sheet, setSheetRaw] = useControllable(props.sheet, initialSheet, props.onSheetChange);
-    // A new workbook resets an uncontrolled sheet choice.
+    const [sheet, setSheetRaw, setSheetQuiet] = useControllable(props.sheet, initialSheet, props.onSheetChange);
+    // A new workbook resets an uncontrolled sheet choice, without reporting it: onLoad reports the load.
     const lastWb = useRef(wb);
+    // The sheet a load's reset is moving to: until it is shown, the view's reset stays quiet too.
+    const loadSheet = useRef<number | null>(null);
     useEffect(() => {
       if (lastWb.current !== wb) {
         lastWb.current = wb;
         memory.current.clear();
-        if (props.sheet === undefined && wb) setSheetRaw(initialSheet());
+        if (props.sheet === undefined && wb) {
+          loadSheet.current = initialSheet();
+          setSheetQuiet(loadSheet.current);
+        }
       }
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [wb]);
@@ -266,8 +277,8 @@ export const XlsxViewer: ForwardRefExoticComponent<XlsxViewerProps & RefAttribut
       const a = settings.activeCell;
       return settings.selection ? { ranges: [settings.selection], active: a } : single(a);
     };
-    const [selection, setSelectionRaw] = useControllable(props.selection, initialSelection, props.onSelectionChange);
-    const [zoom, setZoomRaw] = useControllable(props.zoom, () => props.defaultZoom ?? settings?.zoom ?? 100, props.onZoomChange);
+    const [selection, setSelectionRaw, setSelectionQuiet] = useControllable(props.selection, initialSelection, props.onSelectionChange);
+    const [zoom, setZoomRaw, setZoomQuiet] = useControllable(props.zoom, () => props.defaultZoom ?? settings?.zoom ?? 100, props.onZoomChange);
     const clampZoom = (n: number): number => Math.min(400, Math.max(10, Math.round(n)));
     const setZoom = useCallback((n: number) => setZoomRaw(clampZoom(n)), [setZoomRaw]);
     useEffect(() => {
@@ -287,18 +298,26 @@ export const XlsxViewer: ForwardRefExoticComponent<XlsxViewerProps & RefAttribut
     const scrollPos = useRef({ top: 0, left: 0 });
     const lastRs = useRef<RenderSheet | null>(null);
     const lastRsWb = useRef<Workbook<CellInput> | null>(null);
+    // Where a link or scrollTo on another sheet lands: applied when that sheet is shown, instead of its saved selection.
+    const pending = useRef<{ sheet: number; selection: Selection } | null>(null);
     useEffect(() => {
       if (!rs || lastRs.current === rs) return;
       const prev = lastRs.current;
       const sameSheet = prev !== null && prev.sheet === rs.sheet && lastRsWb.current === wb;
+      // The first sheet of a workbook, and the sheets shown until a load's reset is done, are set without callbacks.
+      const load = prev === null || lastRsWb.current !== wb || loadSheet.current !== null;
+      if (loadSheet.current === rs.sheet) loadSheet.current = null;
       lastRs.current = rs;
       lastRsWb.current = wb;
       // The same sheet rebuilt (margin, locale): keep the selection, zoom and scroll as they are.
       if (sameSheet) return;
-      if (prev && prev.name !== undefined) memory.current.set(prev.sheet, { selection, scroll: scrollPos.current, zoom });
+      const target = !load && pending.current?.sheet === rs.sheet ? pending.current.selection : null;
+      pending.current = null;
+      if (prev && !load && prev.name !== undefined) memory.current.set(prev.sheet, { selection, scroll: scrollPos.current, zoom });
       const saved = memory.current.get(rs.sheet);
-      if (props.selection === undefined) setSelectionRaw(saved?.selection ?? initialSelection());
-      if (props.zoom === undefined) setZoomRaw(saved?.zoom ?? props.defaultZoom ?? sheetSettings(rs).zoom);
+      if (target) setSelectionRaw(target);
+      else if (props.selection === undefined) (load ? setSelectionQuiet : setSelectionRaw)(saved?.selection ?? initialSelection());
+      if (props.zoom === undefined) (load ? setZoomQuiet : setZoomRaw)(saved?.zoom ?? props.defaultZoom ?? sheetSettings(rs).zoom);
       scrollPos.current = saved?.scroll ?? { top: 0, left: 0 };
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [rs]);
@@ -312,11 +331,26 @@ export const XlsxViewer: ForwardRefExoticComponent<XlsxViewerProps & RefAttribut
 
     const changeSheet = useCallback(
       (index: number) => {
-        if (!wb || index === sheetIndex) return;
+        if (!wb || index === sheetIndex || !sheets.includes(index)) return;
+        pending.current = null;
         setSheetRaw(index);
         setAnnounce(labels.sheet(wb.sheets[index]!.name));
       },
-      [wb, sheetIndex, setSheetRaw, labels],
+      [wb, sheets, sheetIndex, setSheetRaw, labels],
+    );
+    // Selects a cell (or only scrolls to it) on a shown sheet; on another sheet, the selection lands once it is shown.
+    const jumpTo = useCallback(
+      (target: number, cell: CellRef, select: boolean) => {
+        if (!sheets.includes(target)) return;
+        if (target === sheetIndex) {
+          if (select) setSelectionRaw(single(cell));
+        } else {
+          changeSheet(target);
+          if (select) pending.current = { sheet: target, selection: single(cell) };
+        }
+        requestAnimationFrame(() => grid.current?.scrollToCell(cell));
+      },
+      [sheets, sheetIndex, changeSheet, setSelectionRaw],
     );
     const sheetStep = useCallback(
       (delta: 1 | -1) => {
@@ -345,7 +379,7 @@ export const XlsxViewer: ForwardRefExoticComponent<XlsxViewerProps & RefAttribut
     // The active cell, its model cell and its render cell.
     const activeModel = wb && rs ? wb.sheets[sheetIndex]?.rows[selection.active.row]?.[selection.active.col] : undefined;
     const activeCell = rs ? renderCell(rs, selection.active.row, selection.active.col) : null;
-    const link: RenderHyperlink | undefined = activeCell?.hyperlink;
+    const link: RenderHyperlink | undefined = shownLink(activeCell?.hyperlink, sheets);
 
     const openLink = useCallback(() => {
       if (!link || !wb) return;
@@ -357,14 +391,10 @@ export const XlsxViewer: ForwardRefExoticComponent<XlsxViewerProps & RefAttribut
         if (props.onHyperlink?.({ kind: 'internal', sheet: link.sheet, ref: link.ref }) === false) return;
         const target = parseTarget(link.ref, wb, link.sheet);
         if (!target) return;
-        changeSheet(link.sheet);
-        setSelectionRaw(single(target.cell));
-        requestAnimationFrame(() => {
-          grid.current?.scrollToCell(target.cell);
-          grid.current?.focusActive();
-        });
+        jumpTo(target.sheet, target.cell, true);
+        requestAnimationFrame(() => grid.current?.focusActive());
       }
-    }, [link, wb, props, changeSheet, setSelectionRaw]);
+    }, [link, wb, props, jumpTo]);
 
     // Copy: TSV + HTML of the last range (docs/api.md §5.8.4 of javascript-excel; docs/ux.md §3.3).
     const lastCopy = useRef(0);
@@ -407,18 +437,14 @@ export const XlsxViewer: ForwardRefExoticComponent<XlsxViewerProps & RefAttribut
           let at: { sheet: number; cell: CellRef } | null;
           if (typeof target === 'string') at = parseTarget(target, wb, sheetIndex);
           else at = { sheet: sheetIndex, cell: target };
-          if (!at) return;
-          if (at.sheet !== sheetIndex) changeSheet(at.sheet);
-          if (options?.select !== false) setSelectionRaw(single(at.cell));
-          const cell = at.cell;
-          requestAnimationFrame(() => grid.current?.scrollToCell(cell));
+          if (at) jumpTo(at.sheet, at.cell, options?.select !== false);
         },
         select: (s) => setSelectionRaw(s),
         copy: () => copy(null),
         focus: () => grid.current?.focusActive(),
         getWorkbook: () => wb,
       }),
-      [wb, sheetIndex, changeSheet, setSelectionRaw, copy],
+      [wb, sheetIndex, jumpTo, setSelectionRaw, copy],
     );
 
     // Debounced status-bar announcement, so arrowing through cells doesn't flood screen readers.
@@ -460,6 +486,9 @@ export const XlsxViewer: ForwardRefExoticComponent<XlsxViewerProps & RefAttribut
       const t = setTimeout(() => setHint(null), 4000);
       return () => clearTimeout(t);
     }, [hint]);
+
+    // An internal link's hover text, as the chip names it.
+    const linkTarget = useCallback((h: RenderHyperlink) => internalTarget(shownLink(h, sheets), wb), [sheets, wb]);
 
     // Description of the active cell for screen readers: its formula and link.
     const description = [
@@ -527,6 +556,7 @@ export const XlsxViewer: ForwardRefExoticComponent<XlsxViewerProps & RefAttribut
           autoFilter={autoFilter}
           idBase={`${idBase}-${rs.sheet}`}
           activeDescription={description}
+          linkTarget={linkTarget}
           onSheetStep={sheetStep}
           onCopy={(e) => void copy(e)}
           onOpenLink={openLink}
@@ -545,7 +575,7 @@ export const XlsxViewer: ForwardRefExoticComponent<XlsxViewerProps & RefAttribut
           }}
           overlay={(g) =>
             link ? (
-              <LinkChip link={link} target={link.kind === 'internal' ? internalTarget(link, wb) : ''} labels={labels} geometry={g} onOpen={openLink} onClose={() => grid.current?.focusActive()} />
+              <LinkChip link={link} target={link.kind === 'internal' ? internalTarget(link, wb) : ''} asButton={props.onHyperlink !== undefined} labels={labels} geometry={g} onOpen={openLink} onClose={() => grid.current?.focusActive()} />
             ) : null
           }
         />
@@ -664,7 +694,7 @@ function Notices(p: { warnings: ExcelWarning[]; labels: ViewerLabels; onDismiss:
   );
 }
 
-function LinkChip(p: { link: RenderHyperlink; target: string; labels: ViewerLabels; geometry: { x: number; y: number; width: number; height: number }; onOpen: () => void; onClose: () => void }): ReactElement {
+function LinkChip(p: { link: RenderHyperlink; target: string; asButton: boolean; labels: ViewerLabels; geometry: { x: number; y: number; width: number; height: number }; onOpen: () => void; onClose: () => void }): ReactElement {
   const style: CSSProperties = { insetInlineStart: p.geometry.x, top: p.geometry.y + p.geometry.height + 2 };
   const onKeyDown = (e: ReactKeyboardEvent): void => {
     if (e.key === 'Escape') {
@@ -695,18 +725,30 @@ function LinkChip(p: { link: RenderHyperlink; target: string; labels: ViewerLabe
             p.link.href
           )}
         </span>
-        <a
-          className="xv-button"
-          href={p.link.href}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => {
-            e.preventDefault();
-            p.onOpen();
-          }}
-        >
-          {p.labels.linkOpen}
-        </a>
+        {p.asButton ? (
+          // The app decides in onHyperlink: no href, so no middle click, context menu or drag opens it around that.
+          <button type="button" className="xv-button" onClick={p.onOpen}>
+            {p.labels.linkOpen}
+          </button>
+        ) : (
+          <a
+            className="xv-button"
+            href={p.link.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => {
+              e.preventDefault();
+              p.onOpen();
+            }}
+            onAuxClick={(e) => {
+              if (e.button !== 1) return;
+              e.preventDefault();
+              p.onOpen();
+            }}
+          >
+            {p.labels.linkOpen}
+          </a>
+        )}
       </div>
     );
   }
