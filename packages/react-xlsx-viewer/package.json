@@ -64,19 +64,19 @@
     "perf": "vitest run --config vitest.perf.config.ts"
   },
   "devDependencies": {
-    "@arethetypeswrong/cli": "^0.18.5",
+    "@arethetypeswrong/cli": "^0.18.6",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitest/browser-playwright": "^5.1.2",
     "axe-core": "4.14.1",
-    "jsdom": "^31.0.1",
-    "playwright": "^1.65.1",
+    "jsdom": "^31.3.0",
+    "playwright": "^1.66.1",
     "publint": "^0.3.25",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tsdown": "^0.23.7",
+    "tsdown": "^0.23.13",
     "vitest": "^5.1.0"
   },
   "dependencies": {
