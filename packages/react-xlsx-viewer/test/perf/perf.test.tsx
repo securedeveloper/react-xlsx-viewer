@@ -4,7 +4,7 @@
 // design states are compared in the report, not here, until a baseline is stable.
 import { createElement, Profiler } from 'react';
 import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
+import { createRoot, type Root } from 'react-dom/client';
 import { toUint8Array } from 'javascript-excel';
 import { read } from 'javascript-excel/read';
 import { createWorkerClient } from 'javascript-excel/worker';
@@ -249,14 +249,23 @@ it('measures the viewer', async () => {
     const host4 = document.createElement('div');
     host4.style.cssText = 'width: 1200px; height: 700px;';
     document.body.append(host4);
-    const root4 = createRoot(host4);
-    flushSync(() => root4.render(createElement(XlsxViewer, { source: workbook, style: { height: '100%' } })));
+    let root4: Root | null = createRoot(host4);
+    flushSync(() => root4!.render(createElement(XlsxViewer, { source: workbook, style: { height: '100%' } })));
     while (!host4.querySelector('[role="gridcell"]')) await frame();
     const afterMount = await heap();
+    // React keeps a reference to the last root whose effects set state (and through it the
+    // workbook passed as `source`) until a later commit that runs no effects. Rendering nothing
+    // before the unmount makes the unmount such a commit, so the value below is what the viewer
+    // itself retains, not what depends on when the measurement falls. Then two frames, the root
+    // reference dropped, and the full GC that `heap()` runs.
+    flushSync(() => root4!.render(null));
     root4.unmount();
     host4.remove();
+    root4 = null;
     rsHandle = null;
     workbook = { sheets: [] };
+    await frame();
+    await frame();
     const afterRelease = await heap();
     results['memory'] = {
       cells: 500_000,
