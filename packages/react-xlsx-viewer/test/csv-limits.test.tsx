@@ -2,7 +2,7 @@
 // (readOptions.limits over javascript-excel's DEFAULT_READ_LIMITS), and the
 // conversion of parsed rows into cells is chunked and abortable. Work is bounded
 // by counters, never by wall-clock time.
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { toUint8Array } from 'javascript-excel';
 import { DEFAULT_LABELS, XlsxViewer } from '../src/index';
 import { errorMessage } from '../src/labels';
@@ -73,6 +73,10 @@ describe('XLV-34: CSV read limits', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain(DEFAULT_LABELS.errors.tooLarge('maxCells'));
     expect(alert.textContent).toContain('LIMIT_EXCEEDED');
+    // onError is called from an effect that runs after the commit that shows the alert,
+    // so wait for the call itself; then let a task pass and check it was not called again.
+    await waitFor(() => expect(onError).toHaveBeenCalledOnce());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
     expect(onError).toHaveBeenCalledOnce();
   });
 
