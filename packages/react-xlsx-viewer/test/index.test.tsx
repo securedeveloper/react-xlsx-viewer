@@ -225,6 +225,10 @@ describe('loading', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('older binary workbook (.xls)');
     expect(alert.textContent).toContain('UNSUPPORTED_FORMAT');
+    // onError is called from an effect that runs after the commit that shows the alert,
+    // so wait for the call itself; then let a task pass and check it was not called again.
+    await waitFor(() => expect(onError).toHaveBeenCalledOnce());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
     expect(onError).toHaveBeenCalledOnce();
   });
 
