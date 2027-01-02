@@ -253,11 +253,13 @@ it('measures the viewer', async () => {
     flushSync(() => root4!.render(createElement(XlsxViewer, { source: workbook, style: { height: '100%' } })));
     while (!host4.querySelector('[role="gridcell"]')) await frame();
     const afterMount = await heap();
-    // React keeps a reference to the last root whose effects set state (and through it the
-    // workbook passed as `source`) until a later commit that runs no effects. Rendering nothing
-    // before the unmount makes the unmount such a commit, so the value below is what the viewer
-    // itself retains, not what depends on when the measurement falls. Then two frames, the root
-    // reference dropped, and the full GC that `heap()` runs.
+    // React's development build, which this harness runs, keeps a reference to the last root
+    // whose effects set state until a later commit runs no effects. That root still holds the
+    // last element rendered into it, with the workbook as `source`, so the value after release
+    // depended on whether such a commit had happened before the unmount. Rendering null and then
+    // unmounting leaves neither of the root's two fiber buffers holding that element, so the
+    // value below is what the viewer itself retains. Then the root reference is dropped, two
+    // frames pass, and `heap()` runs its full GC.
     flushSync(() => root4!.render(null));
     root4.unmount();
     host4.remove();
