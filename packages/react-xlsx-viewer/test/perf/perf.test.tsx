@@ -4,7 +4,7 @@
 // design states are compared in the report, not here, until a baseline is stable.
 import { createElement, Profiler } from 'react';
 import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
+import { createRoot, type Root } from 'react-dom/client';
 import { toUint8Array } from 'javascript-excel';
 import { read } from 'javascript-excel/read';
 import { createWorkerClient } from 'javascript-excel/worker';
@@ -249,14 +249,25 @@ it('measures the viewer', async () => {
     const host4 = document.createElement('div');
     host4.style.cssText = 'width: 1200px; height: 700px;';
     document.body.append(host4);
-    const root4 = createRoot(host4);
-    flushSync(() => root4.render(createElement(XlsxViewer, { source: workbook, style: { height: '100%' } })));
+    let root4: Root | null = createRoot(host4);
+    flushSync(() => root4!.render(createElement(XlsxViewer, { source: workbook, style: { height: '100%' } })));
     while (!host4.querySelector('[role="gridcell"]')) await frame();
     const afterMount = await heap();
+    // React's development build, which this harness runs, keeps a reference to the last root
+    // whose effects set state until a later commit runs no effects. That root still holds the
+    // last element rendered into it, with the workbook as `source`, so the value after release
+    // depended on whether such a commit had happened before the unmount. Rendering null and then
+    // unmounting leaves neither of the root's two fiber buffers holding that element, so the
+    // value below is what the viewer itself retains. Then the root reference is dropped, two
+    // frames pass, and `heap()` runs its full GC.
+    flushSync(() => root4!.render(null));
     root4.unmount();
     host4.remove();
+    root4 = null;
     rsHandle = null;
     workbook = { sheets: [] };
+    await frame();
+    await frame();
     const afterRelease = await heap();
     results['memory'] = {
       cells: 500_000,
